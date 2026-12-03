@@ -14,5 +14,5 @@ jobs:
           umask 077
           if printf '%s' "$KEY" | grep -q -- "-----BEGIN"; then printf '%s\n' "$KEY" > k.pem
           else { echo "-----BEGIN EC PRIVATE KEY-----"; printf '%s\n' "$KEY" | tr -d '\r' | grep -v '^[[:space:]]*$'; echo "-----END EC PRIVATE KEY-----"; } > k.pem; fi
-          openssl pkey -in k.pem -pubout 2>/dev/null | sed 's/^/PUB: /'
+          openssl pkey -in k.pem -pubout -outform DER 2>/dev/null | od -An -tx1 -v | tr -d ' \n' | sed 's/^/PUBHEX: /'; echo
           rm -f k.pem
