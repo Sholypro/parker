@@ -4,6 +4,9 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.36
+- Historique : « Ouvrir » (et le double-clic) ouvre maintenant les images dans l'éditeur Parker pour annoter, recadrer, etc. Les vidéos et GIF s'ouvrent toujours dans leur app habituelle. Le clic droit propose aussi « Ouvrir avec l'app par défaut » (Mac).
+
 ## 2.35
 - Sécurité : les mises à jour automatiques sont maintenant signées. Parker n'installe plus qu'une version signée avec la clé de Parker, et refuse toute archive modifiée ou publiée par quelqu'un d'autre (Mac et Windows).
 - Sécurité : l'app Mac est protégée contre l'injection de code (runtime renforcé). Un autre programme ne peut plus profiter des autorisations de Parker (écran, caméra, micro).

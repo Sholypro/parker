@@ -30,7 +30,16 @@ final class CaptureHistoryController: NSObject, NSWindowDelegate {
             self?.dismiss()
             FloatingThumbnailController.copy(url: url)
         }
+        // "Ouvrir": images go to Parker's editor (annotate, crop…), videos and GIFs to their usual app
         model.onOpen = { [weak self] url in
+            self?.dismiss()
+            if CaptureHistoryKind(url: url) == .image, let onEdit = self?.onEdit {
+                onEdit(url)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        model.onOpenExternally = { [weak self] url in
             self?.dismiss()
             NSWorkspace.shared.open(url)
         }
@@ -315,6 +324,7 @@ final class CaptureHistoryModel: ObservableObject {
 
     var onCopy: ((URL) -> Void)?
     var onOpen: ((URL) -> Void)?
+    var onOpenExternally: ((URL) -> Void)?
     var onEdit: ((URL) -> Void)?
     var onReveal: ((URL) -> Void)?
     var onSaveAs: ((URL) -> Void)?
@@ -703,9 +713,11 @@ private struct CaptureContextMenu: View {
 
     var body: some View {
         Button("Copier") { model.onCopy?(item.url) }
-        Button("Ouvrir") { model.onOpen?(item.url) }
         if item.kind == .image {
-            Button("Annoter") { model.onEdit?(item.url) }
+            Button("Ouvrir dans l’éditeur Parker") { model.onEdit?(item.url) }
+            Button("Ouvrir avec l’app par défaut") { model.onOpenExternally?(item.url) }
+        } else {
+            Button("Ouvrir") { model.onOpen?(item.url) }
         }
         Button("Enregistrer sous…") { model.onSaveAs?(item.url) }
         Button("Afficher dans le Finder") { model.onReveal?(item.url) }
