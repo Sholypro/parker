@@ -11,14 +11,8 @@ jobs:
           KEY: ${{ secrets.PARKER_UPDATE_KEY }}
         run: |
           [ -n "$KEY" ] || { echo "secret absent"; exit 1; }
-          umask 077; printf '%s\n' "$KEY" > k.pem
-          echo "DIAG lignes: $(wc -l < k.pem)"
-          awk '{ printf "DIAG ligne %d: longueur %d, CR=%s, debut_tirets=%s, espaces_debut=%s\n", NR, length($0), (index($0, "\r")>0?"oui":"non"), (substr($0,1,5)=="-----"?"oui":"non"), (match($0,/^[ \t]/)?"oui":"non") }' k.pem
-          grep -qx -- "-----BEGIN EC PRIVATE KEY-----" k.pem && echo "DIAG entete EC: oui" || echo "DIAG entete EC: non"
-          grep -qx -- "-----BEGIN PRIVATE KEY-----" k.pem && echo "DIAG entete PKCS8: oui" || echo "DIAG entete PKCS8: non"
-          grep -qx -- "-----BEGIN PUBLIC KEY-----" k.pem && echo "DIAG entete PUBLIQUE: oui" || echo "DIAG entete PUBLIQUE: non"
-          sed '1d;$d' k.pem | tr -d '\r \t' | base64 -d > body.der 2>/dev/null && echo "DIAG base64: ok, $(wc -c < body.der) octets" || echo "DIAG base64: invalide"
-          tr -d '\r' < k.pem | sed 's/^[ \t]*//;s/[ \t]*$//' > k2.pem
-          openssl pkey -in k2.pem -pubout 2>/dev/null | sed 's/^/PUB: /'
-          rm -f k2.pem body.der
+          umask 077
+          if printf '%s' "$KEY" | grep -q -- "-----BEGIN"; then printf '%s\n' "$KEY" > k.pem
+          else { echo "-----BEGIN EC PRIVATE KEY-----"; printf '%s\n' "$KEY" | tr -d '\r' | grep -v '^[[:space:]]*$'; echo "-----END EC PRIVATE KEY-----"; } > k.pem; fi
+          openssl pkey -in k.pem -pubout 2>/dev/null | sed 's/^/PUB: /'
           rm -f k.pem
