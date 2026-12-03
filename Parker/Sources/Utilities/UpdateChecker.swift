@@ -159,7 +159,7 @@ final class UpdateChecker {
             guard let signature = release.assets.first(where: { $0.name.lowercased() == asset.name.lowercased() + ".sig" }),
                   Self.isOfficialDownload(asset.browser_download_url),
                   Self.isOfficialDownload(signature.browser_download_url) else {
-                alert(title: "Mise à jour non vérifiable",
+                self.alert(title: "Mise à jour non vérifiable",
                       text: "Cette version n'est pas signée par Parker : elle n'est pas installée automatiquement. Télécharge-la à la main depuis la page GitHub si tu lui fais confiance.")
                 NSWorkspace.shared.open(release.html_url)
                 return
