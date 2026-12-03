@@ -12,5 +12,9 @@ jobs:
         run: |
           [ -n "$KEY" ] || { echo "secret absent"; exit 1; }
           umask 077; printf '%s\n' "$KEY" > k.pem
-          openssl ec -in k.pem -pubout 2>/dev/null | sed 's/^/PUB: /'
+          echo "DIAG lignes: $(wc -l < k.pem)"
+          head -1 k.pem | grep -o "BEGIN [A-Z ]*" | sed 's/^/DIAG entete: /' || echo "DIAG entete: aucune"
+          tail -1 k.pem | grep -o "END [A-Z ]*" | sed 's/^/DIAG fin: /' || echo "DIAG fin: aucune"
+          openssl pkey -in k.pem -pubout > pub.pem 2> err.txt || sed 's/^/DIAG erreur: /' err.txt
+          sed 's/^/PUB: /' pub.pem
           rm -f k.pem
