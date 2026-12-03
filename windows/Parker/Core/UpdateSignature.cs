@@ -13,7 +13,10 @@ namespace Parker
     internal static class UpdateSignature
     {
         /// <summary>Public half of PARKER_UPDATE_KEY.</summary>
-        public const string PublicKeyPem = @"__PARKER_UPDATE_PUBLIC_KEY__";
+        public const string PublicKeyPem = @"-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYxjwbG3hmzO8sIoWWWEUpAYmRv0A
+D8M8tWsJGEoJxYI/ynfAd2+YYVqp4W0iDsP5UsiEc7uk9e79Ogcng5x6gA==
+-----END PUBLIC KEY-----";
 
         public static bool IsValid(byte[] data, byte[] signature, string publicKeyPem = PublicKeyPem)
         {

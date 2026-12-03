@@ -91,7 +91,7 @@ TIMESTAMP=()
 if [[ "${SC_HARDENED:-0}" == "1" && "$IDENTITY" != "-" ]]; then
   TIMESTAMP=(--timestamp)   # horodatage Apple : seulement avec un Developer ID (notarisation)
 fi
-codesign --force --options runtime "${TIMESTAMP[@]}" --entitlements "$ROOT/packaging/mac/Parker.entitlements" --sign "$IDENTITY" "$APP"
+codesign --force --options runtime ${TIMESTAMP[@]+"${TIMESTAMP[@]}"} --entitlements "$ROOT/packaging/mac/Parker.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 if [[ $INSTALL -eq 1 ]]; then

@@ -11,7 +11,10 @@ import CryptoKit
 enum UpdateSignature {
     /// Public half of PARKER_UPDATE_KEY.
     static let publicKeyPEM = """
-    __PARKER_UPDATE_PUBLIC_KEY__
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYxjwbG3hmzO8sIoWWWEUpAYmRv0A
+    D8M8tWsJGEoJxYI/ynfAd2+YYVqp4W0iDsP5UsiEc7uk9e79Ogcng5x6gA==
+    -----END PUBLIC KEY-----
     """
 
     static func isValid(file: URL, signature: Data, publicKeyPEM pem: String = publicKeyPEM) -> Bool {

@@ -17,7 +17,10 @@ trap 'rm -rf "$WORK"' EXIT
 
 # Clé publique des mises à jour Parker (identique à celle intégrée dans l'app)
 cat > "${WORK}/parker-update.pem" <<'PEM'
-__PARKER_UPDATE_PUBLIC_KEY__
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYxjwbG3hmzO8sIoWWWEUpAYmRv0A
+D8M8tWsJGEoJxYI/ynfAd2+YYVqp4W0iDsP5UsiEc7uk9e79Ogcng5x6gA==
+-----END PUBLIC KEY-----
 PEM
 
 echo "Téléchargement de Parker…"
