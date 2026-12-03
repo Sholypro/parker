@@ -16,6 +16,9 @@
 #   DEVELOPER_ID_P12_BASE64 / DEVELOPER_ID_P12_PASSWORD + APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD
 #       certificat "Developer ID Application" (compte Apple Developer) + notarisation :
 #       supprime l'alerte « Apple n'a pas pu confirmer… » au premier lancement.
+#   PARKER_UPDATE_KEY (OBLIGATOIRE) : clé privée ECDSA P-256 qui signe Parker-Mac.zip et
+#       Parker-Windows.zip (fichiers .sig). Les apps installées refusent une mise à jour non signée
+#       par cette clé. Sa clé publique est dans packaging/update-public-key.pem et dans l'app.
 #   WINDOWS_PFX_BASE64 / WINDOWS_PFX_PASSWORD
 #       certificat de signature de code Windows : affiche l'éditeur au lieu de « Éditeur inconnu ».
 # Voir docs/SIGNATURE.md.
@@ -37,7 +40,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       skip: ${{ steps.version.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Version
         id: version
@@ -154,6 +157,28 @@ jobs:
           ditto -c -k --keepParent dist/Parker.app Parker-Mac.zip
           ls -la Parker-Mac-Installer.dmg Parker-Mac.zip
 
+      - name: Signer la mise à jour Mac (PARKER_UPDATE_KEY)
+        if: steps.version.outputs.skip != 'true'
+        env:
+          KEY: ${{ secrets.PARKER_UPDATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Secret PARKER_UPDATE_KEY absent : sans signature, les apps installées refuseraient la mise à jour. Rien n'est publié."
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/update-key.pem"
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/update-key.pem" -out Parker-Mac.zip.sig Parker-Mac.zip
+          rm -f "$RUNNER_TEMP/update-key.pem"
+          # La clé du secret doit correspondre à la clé publique intégrée dans l'app
+          openssl dgst -sha256 -verify packaging/update-public-key.pem -signature Parker-Mac.zip.sig Parker-Mac.zip
+          dist/Parker.app/Contents/MacOS/Parker --verify-update-signature packaging/update-public-key.pem Parker-Mac.zip Parker-Mac.zip.sig
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            grep -qF -- "$line" Parker/Sources/Utilities/UpdateSignature.swift || { echo "::error::Clé publique de l'app Mac différente de packaging/update-public-key.pem"; exit 1; }
+            grep -qF -- "$line" windows/Parker/Core/UpdateSignature.cs || { echo "::error::Clé publique de l'app Windows différente de packaging/update-public-key.pem"; exit 1; }
+          done < packaging/update-public-key.pem
+
       - name: Notariser le DMG
         if: steps.version.outputs.skip != 'true' && steps.sign.outputs.notarize == '1'
         env:
@@ -209,7 +234,7 @@ jobs:
           done
       - name: Publier la release
         if: steps.version.outputs.skip != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
@@ -218,6 +243,7 @@ jobs:
           files: |
             Parker-Mac-Installer.dmg
             Parker-Mac.zip
+            Parker-Mac.zip.sig
             stats-mac.txt
             stats-windows.txt
 
@@ -226,9 +252,9 @@ jobs:
     if: needs.build.outputs.skip != 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: "8.0.x"
 
@@ -264,13 +290,32 @@ jobs:
           Compress-Archive -Path out/Parker.exe -DestinationPath Parker-Windows.zip
           Get-Item Parker-Windows-Installer.exe, Parker-Windows.zip | Select-Object Name, Length
 
+      - name: Signer la mise à jour Windows (PARKER_UPDATE_KEY)
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.PARKER_UPDATE_KEY }}
+        run: |
+          if (-not $env:KEY) { Write-Host "::error::Secret PARKER_UPDATE_KEY absent"; exit 1 }
+          $C = [System.Security.Cryptography.ECDsa]
+          $sha = [System.Security.Cryptography.HashAlgorithmName]::SHA256
+          $der = [System.Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path Parker-Windows.zip))
+          $k = $C::Create(); $k.ImportFromPem($env:KEY)
+          $sig = $k.SignData($bytes, $sha, $der)
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) "Parker-Windows.zip.sig"), $sig)
+          $v = $C::Create(); $v.ImportFromPem((Get-Content packaging/update-public-key.pem -Raw))
+          if (-not $v.VerifyData($bytes, $sig, $sha, $der)) { Write-Host "::error::La clé du secret ne correspond pas à packaging/update-public-key.pem"; exit 1 }
+          $p = Start-Process -FilePath out/Parker.exe -ArgumentList "--verify-update-signature","packaging/update-public-key.pem","Parker-Windows.zip","Parker-Windows.zip.sig" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "::error::Parker.exe refuse la signature ($($p.ExitCode))"; exit 1 }
+
       - name: Ajouter à la release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ needs.build.outputs.version }}
           files: |
             Parker-Windows-Installer.exe
             Parker-Windows.zip
+            Parker-Windows.zip.sig
 
   # Libellés affichés sur la page de la release. Le nom du fichier (lu par les apps installées)
   # ne change pas : seul le texte affiché sur GitHub change.
@@ -295,5 +340,7 @@ jobs:
           label Parker-Windows-Installer.exe "Parker-Windows-Installer.exe (installer Parker sur Windows)"
           label Parker-Mac.zip               "Parker-Mac.zip (mise à jour automatique, pas à télécharger)"
           label Parker-Windows.zip           "Parker-Windows.zip (mise à jour automatique, pas à télécharger)"
+          label Parker-Mac.zip.sig           "Parker-Mac.zip.sig (signature de la mise à jour, pas à télécharger)"
+          label Parker-Windows.zip.sig       "Parker-Windows.zip.sig (signature de la mise à jour, pas à télécharger)"
           label stats-mac.txt                "stats-mac.txt (compteur anonyme d'utilisation Mac, pas à télécharger)"
           label stats-windows.txt            "stats-windows.txt (compteur anonyme d'utilisation Windows, pas à télécharger)"

@@ -331,7 +331,7 @@ namespace Parker
 
         internal static void Reveal(string file)
         {
-            try { Process.Start("explorer.exe", "/select,\"" + file + "\""); } catch { }
+            try { Process.Start(Native.SystemTool("explorer.exe"), "/select,\"" + file + "\""); } catch { }
         }
 
         protected override void Dispose(bool disposing)

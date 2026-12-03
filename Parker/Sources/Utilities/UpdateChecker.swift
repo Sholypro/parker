@@ -155,7 +155,16 @@ final class UpdateChecker {
                 NSWorkspace.shared.open(release.html_url)
                 return
             }
-            install(from: asset.browser_download_url)
+            // Only archives signed with Parker's key are installed (see UpdateSignature)
+            guard let signature = release.assets.first(where: { $0.name.lowercased() == asset.name.lowercased() + ".sig" }),
+                  Self.isOfficialDownload(asset.browser_download_url),
+                  Self.isOfficialDownload(signature.browser_download_url) else {
+                alert(title: "Mise à jour non vérifiable",
+                      text: "Cette version n'est pas signée par Parker : elle n'est pas installée automatiquement. Télécharge-la à la main depuis la page GitHub si tu lui fais confiance.")
+                NSWorkspace.shared.open(release.html_url)
+                return
+            }
+            install(from: asset.browser_download_url, signature: signature.browser_download_url)
         case .alertThirdButtonReturn:
             UserDefaults.standard.set(version, forKey: skippedVersionKey)
         default:
@@ -165,8 +174,27 @@ final class UpdateChecker {
 
     // MARK: - Install
 
-    private func install(from url: URL) {
+    /// Downloads only from this repository's releases, over HTTPS.
+    static func isOfficialDownload(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host?.lowercased() == "github.com",
+              let repo = shared.repository else { return false }
+        return url.path.hasPrefix("/\(repo)/releases/download/")
+    }
+
+    private func install(from url: URL, signature signatureURL: URL) {
         showProgress()
+        URLSession.shared.dataTask(with: signatureURL) { [weak self] sigData, sigResponse, sigError in
+            guard let self = self else { return }
+            let sigStatus = (sigResponse as? HTTPURLResponse)?.statusCode ?? 0
+            guard sigError == nil, sigStatus == 200, let sigData, sigData.count < 1024 else {
+                DispatchQueue.main.async { self.fail("Impossible de récupérer la signature de la mise à jour.") }
+                return
+            }
+            self.download(url, signature: sigData)
+        }.resume()
+    }
+
+    private func download(_ url: URL, signature: Data) {
         URLSession.shared.downloadTask(with: url) { [weak self] tempURL, response, error in
             guard let self = self else { return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -180,6 +208,13 @@ final class UpdateChecker {
                 try fm.createDirectory(at: work, withIntermediateDirectories: true)
                 let zip = work.appendingPathComponent("Parker.zip")
                 try fm.moveItem(at: tempURL, to: zip)
+                guard UpdateSignature.isValid(file: zip, signature: signature) else {
+                    try? fm.removeItem(at: work)
+                    DispatchQueue.main.async {
+                        self.fail("La signature de la mise à jour est invalide : elle n'a pas été installée. Préviens Sholy si ça se reproduit.")
+                    }
+                    return
+                }
 
                 guard Self.run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path]) == 0 else {
                     throw CocoaError(.fileReadCorruptFile)
@@ -187,6 +222,10 @@ final class UpdateChecker {
                 guard let newApp = try fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)
                         .first(where: { $0.pathExtension == "app" }) else {
                     throw CocoaError(.fileNoSuchFile)
+                }
+                // The app inside must also be intact (code signature not broken)
+                guard Self.run("/usr/bin/codesign", ["--verify", "--strict", newApp.path]) == 0 else {
+                    throw CocoaError(.fileReadCorruptFile)
                 }
                 DispatchQueue.main.async { self.replaceAndRelaunch(with: newApp) }
             } catch {
@@ -209,21 +248,24 @@ final class UpdateChecker {
         }
 
         // Swap the bundle once this process has exited, then relaunch.
+        // Paths are passed as arguments ($1 $2 $3), never pasted into the script text
         let script = """
-        while /bin/kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do /bin/sleep 0.2; done
-        /bin/rm -rf "\(target.path).old"
-        if [ -d "\(target.path)" ]; then /bin/mv "\(target.path)" "\(target.path).old"; fi
-        if /usr/bin/ditto "\(newApp.path)" "\(target.path)"; then
-          /bin/rm -rf "\(target.path).old"
+        while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done
+        /bin/rm -rf "$3.old"
+        if [ -d "$3" ]; then /bin/mv "$3" "$3.old"; fi
+        if /usr/bin/ditto "$2" "$3"; then
+          /bin/rm -rf "$3.old"
         else
-          /bin/mv "\(target.path).old" "\(target.path)"
+          /bin/mv "$3.old" "$3"
         fi
-        /usr/bin/xattr -dr com.apple.quarantine "\(target.path)" 2>/dev/null
-        /usr/bin/open "\(target.path)"
+        case "$2" in */ParkerUpdate-*/*.app) /bin/rm -rf "$(/usr/bin/dirname "$2")" ;; esac
+        /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null
+        /usr/bin/open "$3"
         """
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/bash")
-        task.arguments = ["-c", script]
+        task.arguments = ["-c", script, "parker-update",
+                          String(ProcessInfo.processInfo.processIdentifier), newApp.path, target.path]
         do {
             try task.run()
         } catch {

@@ -85,11 +85,13 @@ else
   IDENTITY="-"
   echo "→ Signature ad hoc (lance ./scripts/setup-signing.sh pour garder les autorisations entre les versions)…"
 fi
+# Runtime renforcé dans tous les cas (même signature locale ou ad hoc) : aucun autre programme ne
+# peut injecter son code dans Parker pour profiter de ses autorisations (écran, caméra, micro…).
+TIMESTAMP=()
 if [[ "${SC_HARDENED:-0}" == "1" && "$IDENTITY" != "-" ]]; then
-  codesign --force --options runtime --timestamp --entitlements "$ROOT/packaging/mac/Parker.entitlements" --sign "$IDENTITY" "$APP"
-else
-  codesign --force --deep --sign "$IDENTITY" "$APP"
+  TIMESTAMP=(--timestamp)   # horodatage Apple : seulement avec un Developer ID (notarisation)
 fi
+codesign --force --options runtime "${TIMESTAMP[@]}" --entitlements "$ROOT/packaging/mac/Parker.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 if [[ $INSTALL -eq 1 ]]; then

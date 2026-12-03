@@ -98,7 +98,7 @@ namespace Parker
                     }
                 }
             }
-            catch { }
+            catch { s.loadFailed = true; }
             // Settings saved before this option: keep saving to a folder the user had picked themselves
             if (!sawSaveToFolder && !string.Equals(s.SaveFolder, DefaultSaveFolder(), StringComparison.OrdinalIgnoreCase)) s.SaveToFolder = true;
             if (s.JpegQuality < 10 || s.JpegQuality > 100) s.JpegQuality = 90;
@@ -148,8 +148,13 @@ namespace Parker
         }
 
         /// <summary>Removes files of the history folder that are no longer in the history. Called at startup.</summary>
+        /// <summary>The settings file exists but could not be read: the history list is unknown.</summary>
+        bool loadFailed;
+
         public void PruneHistoryFolder()
         {
+            // Never clean up from an unreadable settings file: it would wipe the whole history
+            if (loadFailed) return;
             try
             {
                 var keep = new HashSet<string>(Recent.Select(p => Path.GetFullPath(p)), StringComparer.OrdinalIgnoreCase);

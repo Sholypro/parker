@@ -11,7 +11,7 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build
         working-directory: Parker
         run: |
@@ -21,12 +21,33 @@ jobs:
             grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -20 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
+      - name: Test signature des mises à jour
+        working-directory: Parker
+        run: |
+          T="$RUNNER_TEMP/sig"; mkdir -p "$T"
+          openssl ecparam -name prime256v1 -genkey -noout -out "$T/k.pem"
+          openssl ec -in "$T/k.pem" -pubout -out "$T/pub.pem" 2>/dev/null
+          head -c 3000000 /dev/urandom > "$T/u.zip"
+          openssl dgst -sha256 -sign "$T/k.pem" -out "$T/u.zip.sig" "$T/u.zip"
+          .build/release/Parker --verify-update-signature "$T/pub.pem" "$T/u.zip" "$T/u.zip.sig"
+          printf 'x' >> "$T/u.zip"
+          if .build/release/Parker --verify-update-signature "$T/pub.pem" "$T/u.zip" "$T/u.zip.sig"; then
+            echo "::error::Une archive modifiée a été acceptée"; exit 1
+          fi
+          echo "OK : archive signée acceptée, archive modifiée refusée"
       - name: Test caméra du montage
         working-directory: Parker
         run: .build/release/Parker --selftest-camera
       - name: Test durée de finalisation (4K + caméra)
         working-directory: Parker
         run: .build/release/Parker --selftest-camera-big
+      - name: App signée avec runtime renforcé (lancement)
+        run: |
+          chmod +x build-app.sh
+          ./build-app.sh --no-install > "$RUNNER_TEMP/app.log" 2>&1 || { tail -30 "$RUNNER_TEMP/app.log"; exit 1; }
+          codesign -dv dist/Parker.app 2>&1 | grep -E "flags|Runtime"
+          codesign -dv dist/Parker.app 2>&1 | grep -q "runtime" || { echo "::error::runtime renforcé absent"; exit 1; }
+          dist/Parker.app/Contents/MacOS/Parker --selftest-camera
       - name: Shaders Metal
         working-directory: Parker
         run: |

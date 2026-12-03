@@ -43,13 +43,22 @@ enum SystemScreenshotShortcuts {
     private static let isEnabled: IsEnabledFunction? = lookup(["CGSIsSymbolicHotKeyEnabled", "SLSIsSymbolicHotKeyEnabled"])
     private static let getValue: GetValueFunction? = lookup(["CGSGetSymbolicHotKeyValue", "SLSGetSymbolicHotKeyValue"])
 
-    private static var disabledByParker: Set<Int32> = []
+    /// Saved on disk too: after a crash or a forced quit, the next launch still knows which Apple
+    /// shortcuts Parker turned off and can turn them back on.
+    private static let savedKey = "parkerDisabledSymbolicHotkeys"
+    private static var disabledByParker: Set<Int32> = Set(
+        (UserDefaults.standard.array(forKey: savedKey) as? [Int] ?? []).map { Int32($0) }
+    ) {
+        didSet { UserDefaults.standard.set(disabledByParker.map { Int($0) }.sorted(), forKey: savedKey) }
+    }
+    private static var signalSources: [DispatchSourceSignal] = []
 
     /// False if this macOS version no longer offers the switch (Parker then behaves as before).
     static var isSupported: Bool { setEnabled != nil && isEnabled != nil }
 
     /// Matches Apple's shortcuts to the current Parker profile.
     static func sync(with profile: ShortcutModifierProfile) {
+        installQuitHandlers()
         if profile == .commandShift {
             suppress()
         } else {
@@ -64,6 +73,21 @@ enum SystemScreenshotShortcuts {
             if setEnabled(id, false) == 0 {
                 disabledByParker.insert(id)
             }
+        }
+    }
+
+    /// "Quit" from Terminal or the update script (SIGTERM, SIGINT) also gives Apple's shortcuts back.
+    private static func installQuitHandlers() {
+        guard signalSources.isEmpty else { return }
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler {
+                restore()
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
         }
     }
 

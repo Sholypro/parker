@@ -123,7 +123,7 @@ namespace Parker
                 "rmdir /s /q \"%PARKER_DIR%\"\r\n" +
                 "del \"%~f0\"\r\n",
                 System.Text.Encoding.ASCII);
-            var psi = new ProcessStartInfo("cmd.exe", "/c \"" + script + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+            var psi = new ProcessStartInfo(Native.SystemTool("cmd.exe"), "/d /s /c \"\"" + script + "\"\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
             psi.Environment["PARKER_PID"] = pid.ToString();
             psi.Environment["PARKER_DIR"] = InstallDir;
             Process.Start(psi);
@@ -147,6 +147,8 @@ namespace Parker
                     try
                     {
                         if (p.Id == me || !p.ProcessName.StartsWith("Parker", StringComparison.OrdinalIgnoreCase)) continue;
+                        // Only Parker itself (renamed downloads included), never another app named "Parker…"
+                        if (p.MainModule?.FileVersionInfo.ProductName != "Parker") continue;
                         p.Kill(); p.WaitForExit(4000);
                     }
                     catch { }

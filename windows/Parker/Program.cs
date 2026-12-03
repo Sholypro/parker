@@ -27,6 +27,11 @@ namespace Parker
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            if (args.Length > 0 && args[0] == "--verify-update-signature")
+            {
+                Environment.Exit(UpdateSignature.CommandLine(args.Skip(1).ToArray()));
+                return;
+            }
             if (args.Contains("--uninstall")) { Installer.Uninstall(); return; }
             if (!Installer.IsInstalledCopy)
             {
@@ -185,7 +190,7 @@ namespace Parker
             {
                 var dir = Settings.Current.CaptureFolder;
                 Directory.CreateDirectory(dir);
-                Process.Start("explorer.exe", "\"" + dir + "\"");
+                Process.Start(Native.SystemTool("explorer.exe"), "\"" + dir + "\"");
             });
             menu.Items.Add(new ToolStripSeparator());
             item("Réglages…", ShowSettings);

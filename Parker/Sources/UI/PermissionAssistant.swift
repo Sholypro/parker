@@ -229,7 +229,8 @@ final class PermissionAssistant: NSObject, NSWindowDelegate {
         let path = Bundle.main.bundleURL.path
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", "sleep 0.6; /usr/bin/open \"\(path)\""]
+        // The path is an argument ($1), never part of the command text
+        task.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$1\"", "parker-relaunch", path]
         try? task.run()
         NSApp.terminate(nil)
     }

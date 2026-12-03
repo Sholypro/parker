@@ -15,8 +15,20 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# Clé publique des mises à jour Parker (identique à celle intégrée dans l'app)
+cat > "${WORK}/parker-update.pem" <<'PEM'
+__PARKER_UPDATE_PUBLIC_KEY__
+PEM
+
 echo "Téléchargement de Parker…"
 curl -fL --progress-bar -o "${WORK}/Parker-Mac.zip" "$URL"
+curl -fsL -o "${WORK}/Parker-Mac.zip.sig" "${URL}.sig"
+# Refuse toute archive qui n'est pas signée par Parker
+if ! /usr/bin/openssl dgst -sha256 -verify "${WORK}/parker-update.pem" \
+     -signature "${WORK}/Parker-Mac.zip.sig" "${WORK}/Parker-Mac.zip" >/dev/null 2>&1; then
+  echo "Signature invalide : cette archive ne vient pas de Parker. Installation annulée."
+  exit 1
+fi
 /usr/bin/ditto -x -k "${WORK}/Parker-Mac.zip" "$WORK"
 if [[ ! -d "${WORK}/Parker.app" ]]; then
   echo "Archive inattendue : Parker.app introuvable."

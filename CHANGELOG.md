@@ -4,6 +4,14 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.35
+- Sécurité : les mises à jour automatiques sont maintenant signées. Parker n'installe plus qu'une version signée avec la clé de Parker, et refuse toute archive modifiée ou publiée par quelqu'un d'autre (Mac et Windows).
+- Sécurité : l'app Mac est protégée contre l'injection de code (runtime renforcé). Un autre programme ne peut plus profiter des autorisations de Parker (écran, caméra, micro).
+- Sécurité : les mises à jour ne viennent que de la page officielle de Parker sur GitHub, et le script d'installation vérifie aussi la signature.
+- Mac : après un crash ou un arrêt forcé, les raccourcis de capture d'Apple sont bien rétablis.
+- Windows : l'installeur ne ferme plus d'autres apps dont le nom commence par « Parker », et un fichier de réglages illisible ne vide plus l'historique.
+- Windows : les outils système (Explorateur, cmd) et les DLL Windows sont toujours pris dans le dossier système.
+
 ## 2.34
 - macOS 27 : avec les raccourcis ⌘ + Maj, Parker coupe aussi ⌘⇧6 (Visual Intelligence de Siri) tant qu'il est ouvert, pour que la capture défilante ne se lance plus en même temps. Le raccourci d'Apple revient quand Parker quitte (Mac).
 

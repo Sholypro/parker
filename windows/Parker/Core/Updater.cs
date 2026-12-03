@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -34,7 +35,7 @@ namespace Parker
 
         sealed class Release
         {
-            public string Tag, Body, HtmlUrl, AssetUrl;
+            public string Tag, Body, HtmlUrl, AssetUrl, SignatureUrl;
             public Version Version;
         }
 
@@ -79,14 +80,28 @@ namespace Parker
                 var json = http.GetStringAsync("https://api.github.com/repos/" + Repository + "/releases/latest").Result;
                 var tag = JsonString(json, "tag_name");
                 if (tag == null) return null;
-                var assetUrl = Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"")
-                    .Cast<Match>().Select(m => m.Groups[1].Value)
-                    .FirstOrDefault(u => u.EndsWith("/" + AssetName, StringComparison.OrdinalIgnoreCase));
+                var urls = Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"")
+                    .Cast<Match>().Select(m => m.Groups[1].Value).Where(IsOfficialDownload).ToList();
+                var assetUrl = urls.FirstOrDefault(u => u.EndsWith("/" + AssetName, StringComparison.OrdinalIgnoreCase));
+                var signatureUrl = urls.FirstOrDefault(u => u.EndsWith("/" + AssetName + ".sig", StringComparison.OrdinalIgnoreCase));
                 Version v;
                 if (!Version.TryParse(tag.TrimStart('v', 'V'), out v)) return null;
                 v = new Version(v.Major, v.Minor, Math.Max(0, v.Build));
-                return new Release { Tag = tag, Version = v, Body = JsonString(json, "body") ?? "", HtmlUrl = JsonString(json, "html_url"), AssetUrl = assetUrl };
+                return new Release { Tag = tag, Version = v, Body = JsonString(json, "body") ?? "", HtmlUrl = JsonString(json, "html_url"), AssetUrl = assetUrl, SignatureUrl = signatureUrl };
             }
+        }
+
+        /// <summary>Downloads only from this repository's releases, over HTTPS.</summary>
+        static bool IsOfficialDownload(string url)
+        {
+            return url.StartsWith("https://github.com/" + Repository + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void OpenReleasePage(Release r)
+        {
+            var page = r.HtmlUrl != null && r.HtmlUrl.StartsWith("https://github.com/" + Repository + "/", StringComparison.OrdinalIgnoreCase)
+                ? r.HtmlUrl : "https://github.com/" + Repository + "/releases/latest";
+            Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
         }
 
         /// <summary>Minimal JSON string extraction (first occurrence of the key).</summary>
@@ -128,16 +143,28 @@ namespace Parker
             var answer = MessageBox.Show(text, "Mise à jour de Parker", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
             if (answer == DialogResult.Cancel) { Settings.Current.SkippedVersion = r.Tag; Settings.Current.Save(); return; }
             if (answer != DialogResult.Yes) return;
-            if (string.IsNullOrEmpty(r.AssetUrl)) { Process.Start(new ProcessStartInfo(r.HtmlUrl) { UseShellExecute = true }); return; }
-            Toast.Show("Téléchargement de la mise à jour…", 4000);
-            Task.Run(() => Download(r.AssetUrl)).ContinueWith(t =>
+            if (string.IsNullOrEmpty(r.AssetUrl)) { OpenReleasePage(r); return; }
+            if (string.IsNullOrEmpty(r.SignatureUrl))
             {
+                MessageBox.Show("Cette version n'est pas signée par Parker : elle n'est pas installée automatiquement.\n\nTélécharge-la à la main depuis la page GitHub si tu lui fais confiance.",
+                    "Mise à jour non vérifiable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                OpenReleasePage(r);
+                return;
+            }
+            Toast.Show("Téléchargement de la mise à jour…", 4000);
+            Task.Run(() => Download(r.AssetUrl, r.SignatureUrl)).ContinueWith(t =>
+            {
+                if (t.IsFaulted && t.Exception?.InnerException is CryptographicException)
+                {
+                    MessageBox.Show("La signature de la mise à jour est invalide : elle n'a pas été installée.", "Parker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 if (t.IsFaulted || t.Result == null) { MessageBox.Show("Le téléchargement a échoué.", "Parker", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
                 Install(t.Result);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        static string Download(string url)
+        static string Download(string url, string signatureUrl)
         {
             var work = Path.Combine(Path.GetTempPath(), "ParkerUpdate-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
@@ -146,7 +173,14 @@ namespace Parker
             {
                 http.Timeout = TimeSpan.FromMinutes(5);
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("Parker-Windows/" + CurrentText);
+                var signature = http.GetByteArrayAsync(signatureUrl).Result;
                 var bytes = http.GetByteArrayAsync(url).Result;
+                // Only an archive signed with Parker's key is installed (see UpdateSignature)
+                if (signature.Length > 1024 || !UpdateSignature.IsValid(bytes, signature))
+                {
+                    try { Directory.Delete(work, true); } catch { }
+                    throw new CryptographicException("invalid update signature");
+                }
                 File.WriteAllBytes(zip, bytes);
             }
             var outDir = Path.Combine(work, "out");
@@ -168,11 +202,13 @@ namespace Parker
                 ":wait\r\n" +
                 "tasklist /FI \"PID eq %PARKER_PID%\" | find \"%PARKER_PID%\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n" +
                 "copy /Y \"%PARKER_NEW%\" \"%PARKER_EXE%\" >nul\r\n" +
-                "start \"\" \"%PARKER_EXE%\"\r\n",
+                "start \"\" \"%PARKER_EXE%\"\r\n" +
+                "rmdir /s /q \"%PARKER_WORK%\"\r\n",
                 System.Text.Encoding.ASCII);
-            var psi = new ProcessStartInfo("cmd.exe", "/c \"" + script + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+            var psi = new ProcessStartInfo(Native.SystemTool("cmd.exe"), "/d /s /c \"\"" + script + "\"\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
             psi.Environment["PARKER_PID"] = pid.ToString();
             psi.Environment["PARKER_NEW"] = newExe;
+            psi.Environment["PARKER_WORK"] = Path.GetDirectoryName(Path.GetDirectoryName(newExe));
             psi.Environment["PARKER_EXE"] = current;
             Process.Start(psi);
             Application.Exit();

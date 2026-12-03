@@ -49,8 +49,10 @@ PASS="$("$OPENSSL" rand -hex 16)"
   -out "$OUT/ParkerLocal.p12" -passout "pass:$PASS"
 
 echo "→ Ajout au trousseau (session)…"
+# Pas de "-T /usr/bin/codesign" : macOS demande avant chaque signature, un autre programme ne peut
+# donc pas signer en silence une app qui se ferait passer pour Parker.
 security import "$OUT/ParkerLocal.p12" -k "$HOME/Library/Keychains/login.keychain-db" \
-  -P "$PASS" -T /usr/bin/codesign >/dev/null
+  -P "$PASS" >/dev/null
 
 base64 -i "$OUT/ParkerLocal.p12" > "$OUT/SIGNING_P12_BASE64.txt"
 printf "%s" "$PASS" > "$OUT/SIGNING_P12_PASSWORD.txt"
@@ -69,5 +71,6 @@ Pour les versions publiées sur GitHub, ajoute 2 secrets au dépôt :
 Astuce : "pbcopy < $OUT/SIGNING_P12_BASE64.txt" copie la valeur dans le presse-papiers.
 
 ⚠ Ces fichiers permettent de signer une app "Parker" : ne les partage avec personne et ne
-  les ajoute jamais au dépôt. Garde une copie (ex. dans ton gestionnaire de mots de passe).
+  les ajoute jamais au dépôt. Une fois les 2 secrets ajoutés sur GitHub, range-les dans ton
+  gestionnaire de mots de passe puis supprime le dossier $OUT.
 EOF

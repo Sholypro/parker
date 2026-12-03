@@ -3,11 +3,23 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 
+// Windows DLLs are only loaded from System32, never from the folder Parker runs in (Downloads…)
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace Parker
 {
     /// <summary>Win32 calls used by Parker.</summary>
     internal static class Native
     {
+        /// <summary>Full path of a Windows tool (explorer.exe, cmd.exe): never a copy sitting next to Parker.exe.</summary>
+        public static string SystemTool(string name)
+        {
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            return name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
+                ? System.IO.Path.Combine(windows, name)
+                : System.IO.Path.Combine(Environment.SystemDirectory, name);
+        }
+
         // Hotkeys
         public const int WM_HOTKEY = 0x0312;
         public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;

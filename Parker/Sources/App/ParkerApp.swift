@@ -5,6 +5,9 @@ import SwiftUI
 struct ParkerApp {
     static func main() {
         let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--verify-update-signature") {
+            exit(UpdateSignature.commandLine(Array(args.dropFirst(i + 1))))
+        }
         if args.contains("--selftest-camera") {
             exit(CameraSelfTest.run())
         }

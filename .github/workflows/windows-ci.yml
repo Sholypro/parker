@@ -11,9 +11,28 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: "8.0.x"
       - name: Build
         run: dotnet build windows/Parker/Parker.csproj -c Release -nologo -clp:NoSummary
+      - name: Test signature des mises à jour
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem windows/Parker/bin/Release -Recurse -Filter Parker.exe | Select-Object -First 1).FullName
+          $C = [System.Security.Cryptography.ECDsa]
+          $sha = [System.Security.Cryptography.HashAlgorithmName]::SHA256
+          $der = [System.Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence
+          $k = $C::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+          $dir = Join-Path $env:RUNNER_TEMP "sig"; New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content -Path "$dir/pub.pem" -Value $k.ExportSubjectPublicKeyInfoPem() -NoNewline
+          $bytes = New-Object byte[] 3000000; [Random]::new(1).NextBytes($bytes)
+          [IO.File]::WriteAllBytes("$dir/u.zip", $bytes)
+          [IO.File]::WriteAllBytes("$dir/u.zip.sig", $k.SignData($bytes, $sha, $der))
+          $ok = Start-Process -FilePath $exe -ArgumentList "--verify-update-signature","$dir/pub.pem","$dir/u.zip","$dir/u.zip.sig" -Wait -PassThru
+          if ($ok.ExitCode -ne 0) { Write-Host "::error::Signature valide refusée ($($ok.ExitCode))"; exit 1 }
+          $bytes[10] = $bytes[10] -bxor 1; [IO.File]::WriteAllBytes("$dir/u.zip", $bytes)
+          $bad = Start-Process -FilePath $exe -ArgumentList "--verify-update-signature","$dir/pub.pem","$dir/u.zip","$dir/u.zip.sig" -Wait -PassThru
+          if ($bad.ExitCode -eq 0) { Write-Host "::error::Archive modifiée acceptée"; exit 1 }
+          Write-Host "OK : archive signée acceptée, archive modifiée refusée"
