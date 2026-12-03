@@ -12,8 +12,8 @@ enum UpdateSignature {
     /// Public half of PARKER_UPDATE_KEY.
     static let publicKeyPEM = """
     -----BEGIN PUBLIC KEY-----
-    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYxjwbG3hmzO8sIoWWWEUpAYmRv0A
-    D8M8tWsJGEoJxYI/ynfAd2+YYVqp4W0iDsP5UsiEc7uk9e79Ogcng5x6gA==
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZh9qV4d8/grk6u7bI26nne+Ch9pn
+    2kTDZMFA1Z5WndGNBretWXCtfSGRYz8+v/EYCW8EArx3/Wu7Jd1qypY+Vw==
     -----END PUBLIC KEY-----
     """
 

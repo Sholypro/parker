@@ -167,7 +167,12 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s\n' "$KEY" > "$RUNNER_TEMP/update-key.pem"
+          # Le secret peut contenir la clé avec ou sans ses lignes BEGIN/END
+          if printf '%s' "$KEY" | grep -q -- "-----BEGIN"; then
+            printf '%s\n' "$KEY" > "$RUNNER_TEMP/update-key.pem"
+          else
+            { echo "-----BEGIN EC PRIVATE KEY-----"; printf '%s\n' "$KEY" | tr -d '\r' | grep -v '^[[:space:]]*$'; echo "-----END EC PRIVATE KEY-----"; } > "$RUNNER_TEMP/update-key.pem"
+          fi
           openssl dgst -sha256 -sign "$RUNNER_TEMP/update-key.pem" -out Parker-Mac.zip.sig Parker-Mac.zip
           rm -f "$RUNNER_TEMP/update-key.pem"
           # La clé du secret doit correspondre à la clé publique intégrée dans l'app
@@ -300,7 +305,9 @@ jobs:
           $sha = [System.Security.Cryptography.HashAlgorithmName]::SHA256
           $der = [System.Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path Parker-Windows.zip))
-          $k = $C::Create(); $k.ImportFromPem($env:KEY)
+          $pem = $env:KEY
+          if ($pem -notmatch '-----BEGIN') { $pem = "-----BEGIN EC PRIVATE KEY-----`n" + $pem.Trim() + "`n-----END EC PRIVATE KEY-----" }
+          $k = $C::Create(); $k.ImportFromPem($pem)
           $sig = $k.SignData($bytes, $sha, $der)
           [IO.File]::WriteAllBytes((Join-Path (Get-Location) "Parker-Windows.zip.sig"), $sig)
           $v = $C::Create(); $v.ImportFromPem((Get-Content packaging/update-public-key.pem -Raw))
