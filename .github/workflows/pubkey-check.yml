@@ -1,0 +1,16 @@
+# Temporaire : affiche la clé PUBLIQUE correspondant au secret PARKER_UPDATE_KEY (la clé privée n'est jamais affichée).
+name: Pubkey check
+on:
+  push:
+    branches: [pubkey-check]
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          KEY: ${{ secrets.PARKER_UPDATE_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "secret absent"; exit 1; }
+          umask 077; printf '%s\n' "$KEY" > k.pem
+          openssl ec -in k.pem -pubout 2>/dev/null | sed 's/^/PUB: /'
+          rm -f k.pem
