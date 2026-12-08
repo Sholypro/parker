@@ -2,6 +2,8 @@ import Cocoa
 
 class AreaSelector {
     private var overlayWindow: NSWindow?
+    /// The screen as it was when the shortcut was pressed (shown frozen while selecting).
+    private(set) var snapshot: ScreenGrabber.Snapshot?
     private let completion: (Result<(CGRect, CGWindowID), Error>) -> Void
 
     init(completion: @escaping (Result<(CGRect, CGWindowID), Error>) -> Void) {
@@ -26,6 +28,7 @@ class AreaSelector {
             completion(.failure(CaptureError.captureFailed))
             return
         }
+        self.snapshot = snapshot
         let frozenImage: CGImage? = Defaults.shared.freezeScreen ? snapshot?.image : nil
 
         let window = KeyableOverlayWindow(

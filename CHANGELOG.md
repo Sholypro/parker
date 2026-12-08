@@ -4,6 +4,9 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.37
+- Capture de zone : l'image enregistrée est celle de l'écran au moment du raccourci (celle affichée figée pendant la sélection), et non plus celle du moment où tu relâches la souris. Pratique sur une vidéo qui tourne. Même chose pour la reconnaissance de texte (Mac).
+
 ## 2.36
 - Historique : « Ouvrir » (et le double-clic) ouvre maintenant les images dans l'éditeur Parker pour annoter, recadrer, etc. Les vidéos et GIF s'ouvrent toujours dans leur app habituelle. Le clic droit propose aussi « Ouvrir avec l'app par défaut » (Mac).
 

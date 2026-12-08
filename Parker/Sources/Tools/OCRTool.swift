@@ -6,10 +6,12 @@ class OCRTool {
 
     func captureAndRecognize(completion: @escaping (Result<String, Error>) -> Void) {
         let selector = AreaSelector { [weak self] result in
+            let snapshot = self?.activeAreaSelector?.snapshot  // the screen at the shortcut
             self?.activeAreaSelector = nil  // Release after completion
             switch result {
             case .success(let (rect, _)):
-                guard let image = ScreenGrabber.capture(rect: rect) else {
+                let frozen = Defaults.shared.freezeScreen ? snapshot?.crop(rect) : nil
+                guard let image = frozen ?? ScreenGrabber.capture(rect: rect) else {
                     ScreenGrabber.reportFailureIfNeeded()
                     completion(.failure(CaptureError.captureFailed))
                     return

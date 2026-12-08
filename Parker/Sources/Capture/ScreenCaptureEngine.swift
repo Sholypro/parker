@@ -48,10 +48,32 @@ class ScreenCaptureEngine {
 
     func captureArea(completion: @escaping (Result<URL, Error>) -> Void) {
         let selector = AreaSelector { [weak self] result in
+            // The screen as it was when the shortcut was pressed
+            let snapshot = self?.activeAreaSelector?.snapshot
             self?.activeAreaSelector = nil  // Release after completion
             guard let self = self else { return }
             switch result {
             case .success(let (rect, _)):
+                // What was shown frozen during the selection is what gets saved: a playing video
+                // gives the frame of the shortcut, not the one at mouse release. A live capture is
+                // still used with a timer or with "hide desktop icons" (both need a fresh image).
+                if self.defaults.freezeScreen, self.defaults.captureDelay == 0, !self.defaults.hideDesktopIcons,
+                   let image = snapshot?.crop(rect) {
+                    if self.defaults.playSound {
+                        NSSound(named: "Tink")?.play()
+                    }
+                    do {
+                        let url = try ImageUtilities.save(image: image)
+                        if self.defaults.copyToClipboard {
+                            ImageUtilities.copyToClipboard(image: image)
+                        }
+                        self.defaults.addRecentCapture(url)
+                        completion(.success(url))
+                    } catch {
+                        completion(.failure(error))
+                    }
+                    return
+                }
                 self.performWithDelay {
                     self.hideDesktopIconsIfNeeded()
 
