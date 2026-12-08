@@ -57,7 +57,9 @@ struct BackgroundPreset {
 
 struct BackgroundConfig {
     var preset: BackgroundPreset = BackgroundPreset.presets[0]
-    var padding: CGFloat = 64
+    /// Space around the image: left and right (`paddingX`), top and bottom (`paddingY`).
+    var paddingX: CGFloat = 64
+    var paddingY: CGFloat = 64
     var cornerRadius: CGFloat = 12
     var shadowRadius: CGFloat = 20
     var shadowOpacity: CGFloat = 0.4
@@ -77,28 +79,29 @@ struct BackgroundConfig {
 class BackgroundRenderer {
     static func render(image: NSImage, config: BackgroundConfig) -> NSImage {
         let imgSize = image.size
-        let pad = config.padding
+        let padX = config.paddingX
+        let padY = config.paddingY
 
         // Calculate output size based on aspect ratio
         var outputSize: NSSize
         switch config.aspectRatio {
         case .auto:
-            outputSize = NSSize(width: imgSize.width + pad * 2, height: imgSize.height + pad * 2)
+            outputSize = NSSize(width: imgSize.width + padX * 2, height: imgSize.height + padY * 2)
         case .sixteenNine:
-            let w = imgSize.width + pad * 2
+            let w = imgSize.width + padX * 2
             let h = w * 9.0 / 16.0
-            outputSize = NSSize(width: w, height: max(h, imgSize.height + pad * 2))
+            outputSize = NSSize(width: w, height: max(h, imgSize.height + padY * 2))
         case .fourThree:
-            let w = imgSize.width + pad * 2
+            let w = imgSize.width + padX * 2
             let h = w * 3.0 / 4.0
-            outputSize = NSSize(width: w, height: max(h, imgSize.height + pad * 2))
+            outputSize = NSSize(width: w, height: max(h, imgSize.height + padY * 2))
         case .square:
-            let side = max(imgSize.width, imgSize.height) + pad * 2
+            let side = max(imgSize.width + padX * 2, imgSize.height + padY * 2)
             outputSize = NSSize(width: side, height: side)
         case .twitter:
-            let w = imgSize.width + pad * 2
+            let w = imgSize.width + padX * 2
             let h = w * 9.0 / 16.0
-            outputSize = NSSize(width: w, height: max(h, imgSize.height + pad * 2))
+            outputSize = NSSize(width: w, height: max(h, imgSize.height + padY * 2))
         }
 
         let result = NSImage(size: outputSize)
@@ -223,7 +226,7 @@ class BackgroundPanelController {
         sourceImage = image
 
         let panelWidth: CGFloat = 340
-        let panelHeight: CGFloat = 580
+        let panelHeight: CGFloat = 610
         let bottomBarHeight: CGFloat = 56
 
         let window = NSWindow(
@@ -275,7 +278,7 @@ class BackgroundPanelController {
         let sliderRowHeight: CGFloat = 28
         let bottomPadding: CGFloat = 12
 
-        let totalContentHeight = topPadding + previewSize + sectionGap + 18 + 4 + gridHeight + sectionGap + sliderRowHeight * 3 + bottomPadding
+        let totalContentHeight = topPadding + previewSize + sectionGap + 18 + 4 + gridHeight + sectionGap + sliderRowHeight * 4 + bottomPadding
 
         let documentView = NSView(frame: NSRect(x: 0, y: 0, width: scrollContentWidth, height: totalContentHeight))
         documentView.wantsLayer = true
@@ -327,10 +330,13 @@ class BackgroundPanelController {
 
         y -= gridHeight + sectionGap
 
-        // Padding slider
+        // Space around the image: width (left/right) and height (top/bottom)
         y -= sliderRowHeight
-        addSliderRow(to: documentView, label: "Padding", value: config.padding, min: 0, max: 128,
-                     action: #selector(paddingChanged(_:)), valueTag: 100, y: y, width: scrollContentWidth)
+        addSliderRow(to: documentView, label: "Largeur", value: config.paddingX, min: 0, max: 400,
+                     action: #selector(paddingXChanged(_:)), valueTag: 100, y: y, width: scrollContentWidth)
+        y -= sliderRowHeight
+        addSliderRow(to: documentView, label: "Hauteur", value: config.paddingY, min: 0, max: 400,
+                     action: #selector(paddingYChanged(_:)), valueTag: 103, y: y, width: scrollContentWidth)
 
         // Corner radius slider
         y -= sliderRowHeight
@@ -444,9 +450,15 @@ class BackgroundPanelController {
         updatePreview()
     }
 
-    @objc private func paddingChanged(_ sender: NSSlider) {
-        config.padding = CGFloat(sender.doubleValue)
-        updateValueLabel(tag: 100, text: "\(Int(config.padding))px")
+    @objc private func paddingXChanged(_ sender: NSSlider) {
+        config.paddingX = CGFloat(sender.doubleValue)
+        updateValueLabel(tag: 100, text: "\(Int(config.paddingX))px")
+        updatePreview()
+    }
+
+    @objc private func paddingYChanged(_ sender: NSSlider) {
+        config.paddingY = CGFloat(sender.doubleValue)
+        updateValueLabel(tag: 103, text: "\(Int(config.paddingY))px")
         updatePreview()
     }
 

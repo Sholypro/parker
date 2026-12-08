@@ -4,6 +4,9 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.38
+- Fond de l'éditeur : la marge autour de l'image se règle maintenant séparément en largeur (gauche et droite) et en hauteur (haut et bas), jusqu'à 400 px chacune au lieu de 128 px (Mac).
+
 ## 2.37
 - Capture de zone : l'image enregistrée est celle de l'écran au moment du raccourci (celle affichée figée pendant la sélection), et non plus celle du moment où tu relâches la souris. Pratique sur une vidéo qui tourne. Même chose pour la reconnaissance de texte (Mac).
 
