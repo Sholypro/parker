@@ -4,6 +4,12 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.38
+- Stabilité : l'écran assombri de sélection (zone, fenêtre, pipette) ne peut plus rester bloqué. Refaire un raccourci pendant une sélection ferme proprement la précédente au lieu de laisser un calque impossible à fermer, Échap fonctionne même quand une autre app a le clavier, et le calque se ferme tout seul si un écran est branché ou débranché (Mac).
+- Plusieurs écrans : la sélection s'affiche sur tous les écrans à la fois, on peut encadrer une zone ou choisir une fenêtre sur n'importe lequel, et cliquer sur un autre écran ne fait plus perdre la main (Mac).
+- Réactivité : les captures se font en arrière-plan, l'app ne se fige plus quand macOS met du temps à fournir l'image de l'écran (Mac).
+- Tout-en-un : la barre répond dès le premier clic et à Échap, même quand Parker n'est pas au premier plan (Mac).
+
 ## 2.37
 - Capture de zone : l'image enregistrée est celle de l'écran au moment du raccourci (celle affichée figée pendant la sélection), et non plus celle du moment où tu relâches la souris. Pratique sur une vidéo qui tourne. Même chose pour la reconnaissance de texte (Mac).
 

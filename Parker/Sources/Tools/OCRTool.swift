@@ -10,13 +10,18 @@ class OCRTool {
             self?.activeAreaSelector = nil  // Release after completion
             switch result {
             case .success(let (rect, _)):
-                let frozen = Defaults.shared.freezeScreen ? snapshot?.crop(rect) : nil
-                guard let image = frozen ?? ScreenGrabber.capture(rect: rect) else {
-                    ScreenGrabber.reportFailureIfNeeded()
-                    completion(.failure(CaptureError.captureFailed))
+                if Defaults.shared.freezeScreen, let frozen = snapshot?.crop(rect) {
+                    self?.recognizeText(in: frozen, completion: completion)
                     return
                 }
-                self?.recognizeText(in: image, completion: completion)
+                ScreenGrabber.inBackground({ ScreenGrabber.capture(rect: rect) }, completion: { image in
+                    guard let image else {
+                        ScreenGrabber.reportFailureIfNeeded()
+                        completion(.failure(CaptureError.captureFailed))
+                        return
+                    }
+                    self?.recognizeText(in: image, completion: completion)
+                })
 
             case .failure(let error):
                 completion(.failure(error))

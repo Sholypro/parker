@@ -8,24 +8,25 @@ class ScreenCaptureEngine {
 
     func captureFullscreen(completion: @escaping (Result<URL, Error>) -> Void) {
         performWithDelay {
-            self.hideDesktopIconsIfNeeded()
-
-            DispatchQueue.main.async {
-                let mouse = NSEvent.mouseLocation
-                guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else {
-                    self.restoreDesktopIconsIfNeeded()
-                    completion(.failure(CaptureError.noDisplay))
-                    return
-                }
-
-                guard let image = ScreenGrabber.capture(displayID: screen.displayID) else {
-                    self.restoreDesktopIconsIfNeeded()
+            let mouse = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else {
+                completion(.failure(CaptureError.noDisplay))
+                return
+            }
+            let displayID = screen.displayID
+            // Off the main thread: a slow capture never freezes the app
+            ScreenGrabber.inBackground({
+                self.hideDesktopIconsIfNeeded()
+                let image = ScreenGrabber.capture(displayID: displayID)
+                self.restoreDesktopIconsIfNeeded()
+                return image
+            }, completion: { image in
+                guard let image else {
                     ScreenGrabber.reportFailureIfNeeded()
                     completion(.failure(CaptureError.captureFailed))
                     return
                 }
 
-                self.restoreDesktopIconsIfNeeded()
                 self.flashScreen()
 
                 if self.defaults.playSound {
@@ -42,7 +43,7 @@ class ScreenCaptureEngine {
                 } catch {
                     completion(.failure(error))
                 }
-            }
+            })
         }
     }
 
@@ -75,16 +76,17 @@ class ScreenCaptureEngine {
                     return
                 }
                 self.performWithDelay {
+                  ScreenGrabber.inBackground({
                     self.hideDesktopIconsIfNeeded()
-
-                    guard let image = ScreenGrabber.capture(rect: rect) else {
-                        self.restoreDesktopIconsIfNeeded()
+                    let image = ScreenGrabber.capture(rect: rect)
+                    self.restoreDesktopIconsIfNeeded()
+                    return image
+                  }, completion: { image in
+                    guard let image else {
                         ScreenGrabber.reportFailureIfNeeded()
                         completion(.failure(CaptureError.captureFailed))
                         return
                     }
-
-                    self.restoreDesktopIconsIfNeeded()
 
                     if self.defaults.playSound {
                         NSSound(named: "Tink")?.play()
@@ -100,6 +102,7 @@ class ScreenCaptureEngine {
                     } catch {
                         completion(.failure(error))
                     }
+                  })
                 }
 
             case .failure(let error):

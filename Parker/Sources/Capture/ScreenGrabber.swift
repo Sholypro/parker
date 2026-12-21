@@ -16,7 +16,19 @@ enum ScreenGrabber {
     }
 
     /// Last error, used to show a helpful message when a capture fails.
-    private(set) static var lastFailure: Failure?
+    /// (Captures can run on several threads at once: see `snapshots(of:completion:)`.)
+    static var lastFailure: Failure? {
+        failureLock.lock()
+        defer { failureLock.unlock() }
+        return storedFailure
+    }
+    private static let failureLock = NSLock()
+    private static var storedFailure: Failure?
+    private static func setFailure(_ failure: Failure?) {
+        failureLock.lock()
+        storedFailure = failure
+        failureLock.unlock()
+    }
     private static var didWarnAboutPermission = false
 
     // MARK: - Public API (coordinates: global, top-left origin, points, like CGDisplayBounds)
@@ -47,8 +59,8 @@ enum ScreenGrabber {
     }
 
     /// Captures a whole display at full resolution.
-    static func capture(displayID: CGDirectDisplayID, excludingOwnWindows: Bool = true) -> CGImage? {
-        run { content in
+    static func capture(displayID: CGDirectDisplayID, excludingOwnWindows: Bool = true, maxContentAge: TimeInterval = 0) -> CGImage? {
+        run(maxContentAge: maxContentAge) { content in
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw Failure.noDisplay
             }
@@ -173,6 +185,41 @@ enum ScreenGrabber {
         return Snapshot(image: image, frame: frame, scale: CGFloat(image.width) / frame.width)
     }
 
+    /// Full-resolution image of one display.
+    static func snapshot(displayID id: CGDirectDisplayID, maxContentAge: TimeInterval = 0) -> Snapshot? {
+        guard let image = capture(displayID: id, maxContentAge: maxContentAge) else { return nil }
+        let frame = CGDisplayBounds(id)
+        guard frame.width > 0 else { return nil }
+        return Snapshot(image: image, frame: frame, scale: CGFloat(image.width) / frame.width)
+    }
+
+    /// Images of several displays, taken at the same moment on background threads: the main
+    /// thread (menus, shortcuts, the rest of the app) never waits for ScreenCaptureKit.
+    /// `completion` runs on the main thread, with one entry per display (nil if it failed).
+    static func snapshots(of displayIDs: [CGDirectDisplayID], completion: @escaping ([Snapshot?]) -> Void) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            var results = [Snapshot?](repeating: nil, count: displayIDs.count)
+            let lock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: displayIDs.count) { index in
+                let snap = snapshot(displayID: displayIDs[index], maxContentAge: 1)
+                lock.lock()
+                results[index] = snap
+                lock.unlock()
+            }
+            DispatchQueue.main.async { completion(results) }
+        }
+    }
+
+    /// Runs a capture off the main thread and hands the image back on the main thread, so a slow
+    /// ScreenCaptureKit (several seconds after waking up, with several displays…) never freezes
+    /// the app.
+    static func inBackground(_ work: @escaping () -> CGImage?, completion: @escaping (CGImage?) -> Void) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            let image = work()
+            DispatchQueue.main.async { completion(image) }
+        }
+    }
+
     static func displayID(containing point: CGPoint) -> CGDirectDisplayID? {
         var count: UInt32 = 0
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
@@ -279,11 +326,10 @@ enum ScreenGrabber {
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + 5) == .timedOut {
-            lastFailure = .timedOut
+            setFailure(.timedOut)
             return nil
         }
-        lastFailure = box.failure
-        if box.image == nil && box.failure == nil { lastFailure = .captureFailed }
+        setFailure(box.failure ?? (box.image == nil ? .captureFailed : nil))
         return box.image
     }
 }

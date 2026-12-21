@@ -6,6 +6,8 @@ class CaptureToolbarController {
     private var overlayWindow: NSWindow?
     private var backdropWindow: NSWindow?
     private var escMonitor: Any?
+    private var globalEscMonitor: Any?
+    private var screenObserver: NSObjectProtocol?
     private var previousApp: NSRunningApplication?
 
     var onCaptureFullscreen: (() -> Void)?
@@ -32,8 +34,10 @@ class CaptureToolbarController {
         let mouse = NSEvent.mouseLocation
         guard !isVisible, let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
 
-        // Semi-transparent backdrop that dims the screen and catches clicks
-        let backdrop = NSWindow(
+        // Semi-transparent backdrop that dims the screen and catches clicks.
+        // Non-activating panels: they take clicks and Escape at once, even while Parker is in the
+        // background (a plain window swallowed the first click to activate Parker, which felt stuck).
+        let backdrop = KeyableOverlayWindow(
             contentRect: screen.frame,
             styleMask: .borderless,
             backing: .buffered,
@@ -57,7 +61,7 @@ class CaptureToolbarController {
         // Remember which app was active so we can restore it before capture
         previousApp = NSWorkspace.shared.frontmostApplication
 
-        backdrop.orderFront(nil)
+        backdrop.orderFrontRegardless()
         self.backdropWindow = backdrop
 
         // Main toolbar panel — width computed from content
@@ -70,7 +74,7 @@ class CaptureToolbarController {
         let panelX = screen.frame.midX - panelWidth / 2
         let panelY = screen.frame.midY - panelHeight / 2 + 60
 
-        let window = NSWindow(
+        let window = KeyableOverlayWindow(
             contentRect: NSRect(x: panelX, y: panelY, width: panelWidth, height: panelHeight),
             styleMask: .borderless,
             backing: .buffered,
@@ -96,7 +100,8 @@ class CaptureToolbarController {
 
         // Fade in
         window.alphaValue = 0
-        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        window.makeKey()
         window.makeFirstResponder(toolbarView)
 
         NSAnimationContext.runAnimationGroup { ctx in
@@ -115,6 +120,14 @@ class CaptureToolbarController {
             }
             return event
         }
+        // Escape also when another app has the keyboard (once Accessibility is allowed)
+        globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { DispatchQueue.main.async { self?.dismiss() } }
+        }
+        // A display plugged in or removed: the toolbar would sit on the wrong screen
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.dismiss() }
     }
 
     func dismiss() {
@@ -124,6 +137,17 @@ class CaptureToolbarController {
             NSEvent.removeMonitor(monitor)
             escMonitor = nil
         }
+        if let monitor = globalEscMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalEscMonitor = nil
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        // Stop catching clicks right away, the fade-out is only visual
+        window.ignoresMouseEvents = true
+        backdropWindow?.ignoresMouseEvents = true
 
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
@@ -181,6 +205,8 @@ private class BackdropView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         onClicked?()
     }
@@ -199,6 +225,8 @@ private class CaptureToolbarView: NSView {
     var onEscape: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onEscape?() }

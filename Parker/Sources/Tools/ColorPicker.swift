@@ -1,56 +1,48 @@
 import Cocoa
 
+/// Color picker over every display (see OverlaySession): the displays are captured once, in
+/// the background, and the color is read from those images.
 class ColorPickerTool {
-    private var overlayWindow: NSWindow?
     var completion: ((NSColor) -> Void)?
+    private var session: OverlaySession?
 
     func show(completion: @escaping (NSColor) -> Void) {
+        OverlaySession.cancelCurrent()
         self.completion = completion
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+        let session = OverlaySession(cursor: .crosshair) {}
+        self.session = session
 
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-
-        // Capture the screen once (before our overlay appears) and sample from it
-        let snapshot = ScreenGrabber.snapshot(displayContaining: CGPoint(x: mouse.x, y: NSScreen.primaryHeight - mouse.y))
-        if snapshot == nil {
-            ScreenGrabber.reportFailureIfNeeded()
-            return
+        ScreenGrabber.snapshots(of: screens.map { $0.displayID }) { snapshots in
+            guard !session.isFinished else { return }
+            guard snapshots.contains(where: { $0 != nil }) else {
+                session.end()
+                ScreenGrabber.reportFailureIfNeeded()
+                return
+            }
+            for (screen, snap) in zip(screens, snapshots) {
+                let window = session.makeWindow(for: screen)
+                let view = ColorPickerView(frame: screen.frame, snapshot: snap) { color in
+                    guard !session.isFinished else { return }
+                    session.end()
+                    completion(color)
+                }
+                view.onCancel = { session.cancel() }
+                view.onHover = { [weak session, weak window, weak view] in
+                    session?.focus(window, responder: view)
+                }
+                window.contentView = view
+            }
+            session.present()
         }
-
-        let window = KeyableOverlayWindow(
-            contentRect: screen.frame,
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.level = .screenSaver
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = false
-        window.ignoresMouseEvents = false
-        window.acceptsMouseMovedEvents = true
-
-        let view = ColorPickerView(frame: screen.frame, snapshot: snapshot) { [weak self] color in
-            self?.overlayWindow?.orderOut(nil)
-            self?.overlayWindow = nil
-            completion(color)
-        }
-        view.onCancel = { [weak self] in
-            self?.overlayWindow?.orderOut(nil)
-            self?.overlayWindow = nil
-        }
-        window.contentView = view
-        // Parker is a menu bar app (usually inactive): it is activated so the overlay really gets
-        // keyboard focus (Escape), without switching desktop (see SpaceSafeFocus).
-        SpaceSafeFocus.present(window, firstResponder: view)
-
-        self.overlayWindow = window
-        NSCursor.crosshair.push()
     }
 }
 
 class ColorPickerView: NSView {
     var onCancel: (() -> Void)?
+    /// Called when the mouse comes over this display (it then takes the keyboard).
+    var onHover: (() -> Void)?
     private let completion: (NSColor) -> Void
     private var currentColor: NSColor = NSColor(red: 0, green: 0, blue: 0, alpha: 1)
     private var currentHex: String = "#000000"
@@ -76,16 +68,21 @@ class ColorPickerView: NSView {
     private func setupTracking() {
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
         addTrackingArea(area)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseEntered(with event: NSEvent) { onHover?() }
+
+    override func mouseExited(with event: NSEvent) { needsDisplay = true }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape — cancel
-            NSCursor.pop()
             onCancel?()
         }
     }
@@ -103,7 +100,6 @@ class ColorPickerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        NSCursor.pop()
         updateColorAtMouse()
 
         let pasteboard = NSPasteboard.general
@@ -144,6 +140,8 @@ class ColorPickerView: NSView {
         dirtyRect.fill()
 
         let mouseLocation = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        // Loupe only on the display under the mouse
+        guard bounds.contains(mouseLocation) else { return }
 
         // Draw magnifier loupe
         let loupeSize: CGFloat = 140

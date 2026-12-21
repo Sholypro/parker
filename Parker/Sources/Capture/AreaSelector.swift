@@ -1,70 +1,71 @@
 import Cocoa
 
+/// Selection of a screen area, on every display at once.
+///
+/// All displays are captured at the moment of the shortcut (in the background, the app stays
+/// responsive), then each display gets its own dimmed overlay: the selection can be drawn on any
+/// of them, and Escape or a click without dragging closes everything (see OverlaySession).
 class AreaSelector {
-    private var overlayWindow: NSWindow?
-    /// The screen as it was when the shortcut was pressed (shown frozen while selecting).
+    /// The display where the selection was made, as it was when the shortcut was pressed.
     private(set) var snapshot: ScreenGrabber.Snapshot?
     private let completion: (Result<(CGRect, CGWindowID), Error>) -> Void
+    private var session: OverlaySession?
 
     init(completion: @escaping (Result<(CGRect, CGWindowID), Error>) -> Void) {
         self.completion = completion
+        // An overlay still open (shortcut pressed twice…) is cancelled before its owner moves on
+        OverlaySession.cancelCurrent()
     }
 
     func show() {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
             completion(.failure(CaptureError.noDisplay))
             return
         }
-
-        // Capture the display once (ScreenCaptureKit) before showing the overlay:
-        // used for the magnifier, and shown frozen when "Freeze screen" is on.
-        let snapshot = ScreenGrabber.snapshot(displayContaining: CGPoint(
-            x: screen.frame.midX,
-            y: NSScreen.primaryHeight - screen.frame.midY
-        ))
-        if snapshot == nil {
-            ScreenGrabber.reportFailureIfNeeded()
-            completion(.failure(CaptureError.captureFailed))
-            return
+        let completion = self.completion
+        let session = OverlaySession(cursor: .crosshair) {
+            completion(.failure(CaptureError.cancelled))
         }
-        self.snapshot = snapshot
-        let frozenImage: CGImage? = Defaults.shared.freezeScreen ? snapshot?.image : nil
+        self.session = session
 
-        let window = KeyableOverlayWindow(
-            contentRect: screen.frame,
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.level = .screenSaver
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = false
-        window.ignoresMouseEvents = false
-        window.acceptsMouseMovedEvents = true
-
-        let view = AreaSelectorView(frame: screen.frame, frozenImage: frozenImage, snapshot: snapshot) { [weak self] result in
-            switch result {
-            case .success(let rect):
-                let windowID = CGWindowID(self?.overlayWindow?.windowNumber ?? 0)
-                self?.overlayWindow?.orderOut(nil)
-                self?.overlayWindow = nil
-                self?.completion(.success((rect, windowID)))
-            case .failure(let error):
-                self?.overlayWindow?.orderOut(nil)
-                self?.overlayWindow = nil
-                self?.completion(.failure(error))
+        // Every display, captured at the same moment, off the main thread
+        ScreenGrabber.snapshots(of: screens.map { $0.displayID }) { [self] snapshots in
+            guard !session.isFinished else { return }  // cancelled in the meantime
+            guard snapshots.contains(where: { $0 != nil }) else {
+                session.end()
+                ScreenGrabber.reportFailureIfNeeded()
+                completion(.failure(CaptureError.captureFailed))
+                return
             }
+            let mouse = NSEvent.mouseLocation
+            for (screen, snap) in zip(screens, snapshots) {
+                let window = session.makeWindow(for: screen)
+                let frozen = Defaults.shared.freezeScreen ? snap?.image : nil
+                let view = AreaSelectorView(frame: screen.frame, frozenImage: frozen, snapshot: snap) { result in
+                    self.finish(result, snapshot: snap, window: window)
+                }
+                view.onHover = { [weak session, weak window, weak view] in
+                    session?.focus(window, responder: view)
+                }
+                view.isHovered = screen.frame.contains(mouse)
+                window.contentView = view
+            }
+            session.present()
         }
-        window.contentView = view
-        // Parker is a menu bar app (usually inactive): it is activated so the overlay really gets
-        // keyboard focus (Escape), without switching desktop (see SpaceSafeFocus).
-        SpaceSafeFocus.present(window, firstResponder: view)
+    }
 
-        self.overlayWindow = window
-
-        NSCursor.crosshair.push()
+    private func finish(_ result: Result<CGRect, Error>, snapshot snap: ScreenGrabber.Snapshot?, window: NSWindow) {
+        guard let session, !session.isFinished else { return }
+        let windowID = CGWindowID(window.windowNumber)
+        session.end()
+        switch result {
+        case .success(let rect):
+            snapshot = snap
+            completion(.success((rect, windowID)))
+        case .failure(let error):
+            completion(.failure(error))
+        }
     }
 }
 
@@ -78,6 +79,11 @@ class AreaSelectorView: NSView {
     private var trackingArea: NSTrackingArea?
     private var frozenImage: CGImage?
     private var snapshot: ScreenGrabber.Snapshot?
+
+    /// Called when the mouse comes over this display (it then takes the keyboard).
+    var onHover: (() -> Void)?
+    /// Crosshair and loupe only on the display under the mouse.
+    var isHovered = false
 
     // Space-to-reposition state
     private var isRepositioning = false
@@ -100,7 +106,7 @@ class AreaSelectorView: NSView {
     private func setupTracking() {
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -108,9 +114,21 @@ class AreaSelectorView: NSView {
         trackingArea = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        onHover?()
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
-            NSCursor.pop()
             completion(.failure(CaptureError.cancelled))
         } else if event.keyCode == 49, isDragging { // Space — enter reposition mode
             isRepositioning = true
@@ -133,10 +151,15 @@ class AreaSelectorView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         mousePosition = convert(event.locationInWindow, from: nil)
+        if !isHovered {
+            isHovered = true
+            onHover?()
+        }
         needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
+        onHover?()
         startPoint = convert(event.locationInWindow, from: nil)
         isDragging = true
     }
@@ -187,7 +210,6 @@ class AreaSelectorView: NSView {
         isDragging = false
         isRepositioning = false
         repositionLastPoint = nil
-        NSCursor.pop()
 
         guard let rect = selectionRect, rect.width > 1, rect.height > 1 else {
             completion(.failure(CaptureError.cancelled))
@@ -225,8 +247,9 @@ class AreaSelectorView: NSView {
         NSColor.black.withAlphaComponent(0.3).setFill()
         dirtyRect.fill()
 
-        // Draw crosshair lines (before selection)
+        // Draw crosshair lines (before selection), on the display under the mouse only
         if selectionRect == nil {
+            guard isHovered else { return }
             drawCrosshair(in: context)
             drawLoupe(at: mousePosition, in: context)
             drawCoordinateLabel(at: mousePosition)

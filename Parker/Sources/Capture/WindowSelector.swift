@@ -1,45 +1,62 @@
 import Cocoa
 
+/// Selection of a window to capture, on every display (see OverlaySession).
 class WindowSelector {
-    private var overlayWindow: NSWindow?
     private let completion: (Result<CGImage, Error>) -> Void
+    private var session: OverlaySession?
 
     init(completion: @escaping (Result<CGImage, Error>) -> Void) {
         self.completion = completion
+        OverlaySession.cancelCurrent()
     }
 
     func show() {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
             completion(.failure(CaptureError.noDisplay))
             return
         }
-
-        let window = KeyableOverlayWindow(
-            contentRect: screen.frame,
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.level = .screenSaver
-        window.backgroundColor = NSColor.black.withAlphaComponent(0.01)
-        window.isOpaque = false
-        window.hasShadow = false
-        window.ignoresMouseEvents = false
-        window.acceptsMouseMovedEvents = true
-
-        let view = WindowSelectorView(frame: screen.frame) { [weak self] result in
-            self?.overlayWindow?.orderOut(nil)
-            self?.overlayWindow = nil
-            self?.completion(result)
+        let completion = self.completion
+        let session = OverlaySession(cursor: .pointingHand) {
+            completion(.failure(CaptureError.cancelled))
         }
-        window.contentView = view
-        // Parker is a menu bar app (usually inactive): it is activated so the overlay really gets
-        // keyboard focus (Escape), without switching desktop (see SpaceSafeFocus).
-        SpaceSafeFocus.present(window, firstResponder: view)
+        self.session = session
+        let windowList = WindowSelector.listOnScreenWindows()
+        for screen in screens {
+            // Almost transparent, but it must catch the clicks
+            let window = session.makeWindow(for: screen, background: NSColor.black.withAlphaComponent(0.01))
+            let view = WindowSelectorView(frame: screen.frame, windows: windowList) { [self] result in
+                self.finish(result)
+            }
+            view.onHover = { [weak session, weak window, weak view] in
+                session?.focus(window, responder: view)
+            }
+            window.contentView = view
+        }
+        session.present()
+    }
 
-        self.overlayWindow = window
-        NSCursor.pointingHand.push()
+    private func finish(_ result: Result<CGWindowID, Error>) {
+        guard let session, !session.isFinished else { return }
+        session.end()
+        switch result {
+        case .success(let windowID):
+            // The overlay is gone; the window is captured off the main thread
+            let includeShadow = Defaults.shared.includeWindowShadow
+            let completion = self.completion
+            ScreenGrabber.inBackground({
+                ScreenGrabber.capture(windowID: windowID, includeShadow: includeShadow)
+            }, completion: { image in
+                guard let image else {
+                    ScreenGrabber.reportFailureIfNeeded()
+                    completion(.failure(CaptureError.captureFailed))
+                    return
+                }
+                completion(.success(image))
+            })
+        case .failure(let error):
+            completion(.failure(error))
+        }
     }
 
     static func listOnScreenWindows() -> [[String: Any]] {
@@ -59,13 +76,27 @@ class WindowSelector {
 class WindowSelectorView: NSView {
     private var highlightedWindowInfo: [String: Any]?
     private var highlightRect: CGRect = .zero
-    private let completion: (Result<CGImage, Error>) -> Void
+    private let completion: (Result<CGWindowID, Error>) -> Void
     private var windowInfoList: [[String: Any]] = []
+    /// Called when the mouse comes over this display (it then takes the keyboard).
+    var onHover: (() -> Void)?
 
-    init(frame: NSRect, completion: @escaping (Result<CGImage, Error>) -> Void) {
+    init(frame: NSRect, windows: [[String: Any]], completion: @escaping (Result<CGWindowID, Error>) -> Void) {
         self.completion = completion
         super.init(frame: frame)
-        windowInfoList = WindowSelector.listOnScreenWindows()
+        windowInfoList = windows
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseEntered(with event: NSEvent) { onHover?() }
+
+    override func mouseExited(with event: NSEvent) {
+        highlightedWindowInfo = nil
+        highlightRect = .zero
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) {
@@ -76,12 +107,12 @@ class WindowSelectorView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
-            NSCursor.pop()
             completion(.failure(CaptureError.cancelled))
         }
     }
 
     override func mouseMoved(with event: NSEvent) {
+        onHover?()
         let mouseLocation = NSEvent.mouseLocation
         // Convert NS global to CG global (origin top-left of primary display)
         let ph = NSScreen.primaryHeight
@@ -117,22 +148,13 @@ class WindowSelectorView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        NSCursor.pop()
-
+        mouseMoved(with: event)
         guard let windowInfo = highlightedWindowInfo,
               let windowID = windowInfo[kCGWindowNumber as String] as? CGWindowID else {
             completion(.failure(CaptureError.cancelled))
             return
         }
-
-        let includeShadow = Defaults.shared.includeWindowShadow
-        guard let image = ScreenGrabber.capture(windowID: windowID, includeShadow: includeShadow) else {
-            ScreenGrabber.reportFailureIfNeeded()
-            completion(.failure(CaptureError.captureFailed))
-            return
-        }
-
-        completion(.success(image))
+        completion(.success(windowID))
     }
 
     override func draw(_ dirtyRect: NSRect) {
