@@ -62,14 +62,14 @@ enum AudioMixdown {
         }
         writer.startSession(atSourceTime: .zero)
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let group = DispatchGroup()
-            pump(videoOut, into: videoIn, queue: DispatchQueue(label: "parker.mix.video"), group: group)
-            pump(audioOut, into: audioIn, queue: DispatchQueue(label: "parker.mix.audio"), group: group)
-            group.notify(queue: .global()) { continuation.resume() }
-        }
+        // Never waits forever: a stuck mix keeps the recording as it is (two sound tracks)
+        let outcome = await MediaPump.run([
+            MediaPump.Track(output: videoOut, input: videoIn),
+            MediaPump.Track(output: audioOut, input: audioIn),
+        ], reader: reader, writer: writer, stallTimeout: 20)
 
-        guard reader.status == .completed else {
+        guard outcome == .finished, reader.status == .completed else {
+            reader.cancelReading()
             writer.cancelWriting()
             try? FileManager.default.removeItem(at: tmp)
             return false
@@ -85,23 +85,6 @@ enum AudioMixdown {
         } catch {
             try? FileManager.default.removeItem(at: tmp)
             return false
-        }
-    }
-
-    private static func pump(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput,
-                             queue: DispatchQueue, group: DispatchGroup) {
-        group.enter()
-        var done = false
-        input.requestMediaDataWhenReady(on: queue) {
-            guard !done else { return }
-            while input.isReadyForMoreMediaData {
-                guard let buffer = output.copyNextSampleBuffer(), input.append(buffer) else {
-                    done = true
-                    input.markAsFinished()
-                    group.leave()
-                    return
-                }
-            }
         }
     }
 }

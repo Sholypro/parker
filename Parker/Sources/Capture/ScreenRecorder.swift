@@ -62,6 +62,10 @@ class ScreenRecorder: NSObject {
     var onRecordingFinished: ((URL) -> Void)?
     /// MP4 recording done: the editor opens on it (trim, move the camera, share).
     var onProjectFinished: ((RecordingProject) -> Void)?
+    /// The recording was stopped: the files are being closed (show it right away).
+    var onFinalizing: (() -> Void)?
+    /// The recording could not be finished: plain-language reason.
+    var onRecordingFailed: ((String) -> Void)?
 
     // Editable recording: screen file + camera file written separately
     private var project: RecordingProject?
@@ -573,12 +577,17 @@ class ScreenRecorder: NSObject {
             pauseStartDate = nil
         }
         let layout = currentCameraLayout()
+        // Immediate feedback: the toolbar goes, the card says the video is being finished
+        dismissToolbar()
+        onFinalizing?()
 
         Task {
-            let project = await finishWriting(layout: layout)
+            let result = await finishWriting(layout: layout)
             await MainActor.run {
-                dismissToolbar()
-                if let project { onProjectFinished?(project) }
+                switch result {
+                case .success(let project): onProjectFinished?(project)
+                case .failure(let error): onRecordingFailed?(RecordingProblem.explain(error))
+                }
             }
         }
     }
@@ -596,8 +605,18 @@ class ScreenRecorder: NSObject {
     }
 
     /// Stops the stream, closes the screen and camera files, mixes the sound, saves the project.
-    private func finishWriting(layout: CameraLayout) async -> RecordingProject? {
-        try? await stream?.stopCapture()
+    /// Every step has a time limit: the end of a recording can no longer hang.
+    private func finishWriting(layout: CameraLayout) async -> Result<RecordingProject, Error> {
+        if let stream {
+            // ScreenCaptureKit sometimes never answers: give it 5 seconds
+            _ = await withTaskGroup(of: Bool.self) { group -> Bool in
+                group.addTask { (try? await stream.stopCapture()) != nil }
+                group.addTask { try? await Task.sleep(nanoseconds: 5_000_000_000); return false }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
+        }
         stream = nil
         await MainActor.run { self.cameraBubble.setFrameHandler(queue: nil, nil) }
 
@@ -625,14 +644,19 @@ class ScreenRecorder: NSObject {
             _ = await AudioMixdown.mergeAudioTracks(of: url)
         }
 
-        guard var project = project, assetWriter?.status == .completed else { return nil }
+        guard var project = project else { return .failure(RecordingProblem.unreadableRecording) }
+        guard assetWriter?.status == .completed else {
+            self.project = nil
+            if firstSampleTime == nil { return .failure(RecordingProblem.noFrames) }
+            return .failure(assetWriter?.error ?? RecordingProblem.unreadableRecording)
+        }
         project.hasCamera = hasCamera && cameraFrameCount > 0
         project.cameraFrames = cameraFrameCount
         project.cameraFirstSeconds = cameraFirstSeconds
         project.layout = layout
         project.save()
         self.project = nil
-        return project
+        return .success(project)
     }
 
     /// Camera frame (sample queue): written to the project's camera file on the screen's time line.
@@ -1051,24 +1075,27 @@ class ScreenRecorder: NSObject {
         shouldExportGIF = false
 
         let layout = currentCameraLayout()
+        dismissToolbar()
+        Toast.showActivity(message: "Finalisation de l'enregistrement…", state: .working)
         Task {
-            let project = await finishWriting(layout: layout)
+            let result = await finishWriting(layout: layout)
+            let project = try? result.get()
             // The GIF is made from the finished video (camera drawn in), next to it
             var source = recordingURL
             if let project {
-                if project.hasCamera {
-                    await MainActor.run { Toast.show(message: "Préparation du GIF…", style: .info) }
-                }
+                await MainActor.run { Toast.showActivity(message: "Préparation de la vidéo pour le GIF…", state: .working) }
                 if (try? await RecordingRenderer().render(project)) != nil {
                     source = project.outputURL
+                } else {
+                    source = project.screenURL
                 }
             }
 
             await MainActor.run {
-                dismissToolbar()
-
-                guard let url = source else {
-                    Toast.show(message: "Échec de l'export GIF", style: .error)
+                guard let url = source, FileManager.default.fileExists(atPath: url.path) else {
+                    var reason = "fichier introuvable"
+                    if case .failure(let error) = result { reason = RecordingProblem.explain(error) }
+                    Toast.show(message: "Échec de l'export GIF : \(reason)", style: .error, duration: 6)
                     return
                 }
 
@@ -1081,8 +1108,9 @@ class ScreenRecorder: NSObject {
                         Defaults.shared.addRecentCapture(gifURL)
                         Toast.show(message: "GIF enregistré : \(gifURL.lastPathComponent)")
                         self?.onRecordingFinished?(gifURL)
-                    case .failure:
-                        Toast.show(message: "Échec de l'export GIF", style: .error)
+                    case .failure(let error):
+                        Toast.show(message: "Échec de l'export GIF : \(RecordingProblem.explain(error)). La vidéo est gardée en MP4.",
+                                   style: .error, duration: 6)
                         Defaults.shared.addRecentCapture(url)
                         self?.onRecordingFinished?(url)
                     }

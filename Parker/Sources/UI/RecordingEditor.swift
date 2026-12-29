@@ -554,10 +554,54 @@ final class RecordingEditorController: NSObject, NSWindowDelegate, NSTextFieldDe
                     guard self.renderer === renderer else { return }
                     self.isRendering = false
                     self.stopProgress()
+                    let pending = self.afterRender
                     self.afterRender = []
                     self.updateInfo(failed: true)
+                    self.explainFailure(error, snapshot: snapshot, pending: pending)
                     self.releaseIfClosed()
                 }
+            }
+        }
+    }
+
+    /// Says why the video could not be prepared and offers a way out, instead of a silent failure.
+    private func explainFailure(_ error: Error, snapshot: RecordingProject, pending: [() -> Void]) {
+        let reason = RecordingProblem.explain(error)
+        guard let window, window.isVisible else {
+            Toast.show(message: "Préparation de la vidéo impossible : \(reason)", style: .error, duration: 6)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "La vidéo n'a pas pu être préparée"
+        alert.informativeText = "Raison : \(reason).\n\nTu peux réessayer, ou utiliser la vidéo telle qu'elle a été enregistrée (sans les coupes ni la bulle caméra)."
+        alert.addButton(withTitle: "Réessayer")
+        alert.addButton(withTitle: "Utiliser la vidéo d'origine")
+        alert.addButton(withTitle: "Fermer")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                self.afterRender = pending
+                self.startRender()
+            case .alertSecondButtonReturn:
+                let fm = FileManager.default
+                let output = snapshot.outputURL
+                do {
+                    try? fm.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
+                    try fm.copyItem(at: snapshot.screenURL, to: output)
+                    self.isRendered = true
+                    self.onRendered?(output, self.renamedFrom)
+                    self.renamedFrom = nil
+                    self.updateInfo()
+                    pending.forEach { $0() }
+                    Toast.show(message: "Vidéo d'origine utilisée")
+                } catch {
+                    Toast.show(message: "Impossible d'utiliser la vidéo d'origine : \(RecordingProblem.explain(error))", style: .error, duration: 6)
+                }
+            default:
+                break
             }
         }
     }
@@ -959,7 +1003,7 @@ final class RecordingEditorController: NSObject, NSWindowDelegate, NSTextFieldDe
                     try FileManager.default.copyItem(at: self.project.outputURL, to: dest)
                     Toast.show(message: "Vidéo enregistrée")
                 } catch {
-                    Toast.show(message: "Impossible d’enregistrer la vidéo", style: .error)
+                    Toast.show(message: "Impossible d’enregistrer la vidéo : \(RecordingProblem.explain(error))", style: .error, duration: 6)
                 }
             }
         }
@@ -975,8 +1019,8 @@ final class RecordingEditorController: NSObject, NSWindowDelegate, NSTextFieldDe
                 case .success(let gifURL):
                     Defaults.shared.addRecentCapture(gifURL)
                     Toast.show(message: "GIF enregistré : \(gifURL.lastPathComponent)")
-                case .failure:
-                    Toast.show(message: "Échec de l’export GIF", style: .error)
+                case .failure(let error):
+                    Toast.show(message: "Échec de l’export GIF : \(RecordingProblem.explain(error))", style: .error, duration: 6)
                 }
             }
         }

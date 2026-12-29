@@ -4,6 +4,14 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.39
+- Vidéo : la fin d'un enregistrement ne peut plus rester bloquée. Chaque étape a une limite de temps, et la préparation s'arrête avec une raison claire au lieu d'attendre indéfiniment (Mac).
+- Vidéo : la carte apparaît dès « Stop » et dit où on en est : finalisation de l'enregistrement, puis préparation avec le pourcentage et une barre, puis « Prête » avec la durée, la définition et le poids du fichier (Mac).
+- Vidéo : si la préparation échoue, la vidéo d'origine est utilisée automatiquement, et la carte explique pourquoi (disque plein, permission, fichier illisible…) (Mac).
+- Vidéo : nouveau bouton d'export sur la carte, sans passer par le montage : copier, enregistrer sous (MP4), exporter en GIF, partager, afficher dans le Finder. Une action demandée pendant la préparation se fait toute seule dès que la vidéo est prête (Mac).
+- Montage : en cas d'échec, une fenêtre explique la raison et propose de réessayer ou d'utiliser la vidéo d'origine (Mac).
+- GIF : les messages d'échec disent pourquoi, et l'enregistrement est toujours gardé en MP4 (Mac).
+
 ## 2.38
 - Stabilité : l'écran assombri de sélection (zone, fenêtre, pipette) ne peut plus rester bloqué. Refaire un raccourci pendant une sélection ferme proprement la précédente au lieu de laisser un calque impossible à fermer, Échap fonctionne même quand une autre app a le clavier, et le calque se ferme tout seul si un écran est branché ou débranché (Mac).
 - Plusieurs écrans : la sélection s'affiche sur tous les écrans à la fois, on peut encadrer une zone ou choisir une fenêtre sur n'importe lequel, et cliquer sur un autre écran ne fait plus perdre la main (Mac).

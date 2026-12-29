@@ -78,6 +78,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.thumbnailController.show(for: url)
             self?.menuBarController.rebuildMenu()
         }
+        screenRecorder.onFinalizing = {
+            RecordingThumbnailController.showFinalizing()
+        }
+        screenRecorder.onRecordingFailed = { reason in
+            RecordingThumbnailController.recordingFailed(reason)
+        }
         screenRecorder.onProjectFinished = { [weak self] project in
             // Video card first (Copier / Modifier), the finished video is written meanwhile
             RecordingThumbnailController.show(project) { url, renamedFrom in

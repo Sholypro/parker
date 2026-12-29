@@ -368,10 +368,26 @@ final class RecordingRenderer {
         session.shouldOptimizeForNetworkUse = true
         self.session = session
 
+        // Watchdog: an export that no longer moves for a minute is stopped and reported
+        var stalled = false
+        let watchdog = Task.detached {
+            var last: Float = -1
+            var still = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let now = session.progress
+                if now > last { last = now; still = 0 } else { still += 1 }
+                if still >= 60 { session.cancelExport(); return true }
+            }
+            return false
+        }
         await session.export()
+        watchdog.cancel()
+        stalled = await watchdog.value
         self.session = nil
         guard session.status == .completed else {
             try? fm.removeItem(at: tmp)
+            if stalled { throw RecordingProblem.stalled }
             if session.status == .cancelled { throw CancellationError() }
             throw session.error ?? CocoaError(.fileWriteUnknown)
         }
@@ -463,19 +479,16 @@ final class RecordingRenderer {
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let group = DispatchGroup()
-            pump(videoOut, into: videoIn, queue: DispatchQueue(label: "parker.encode.video"), group: group) { [weak self] time in
-                guard let self else { return }
-                self.lock.lock()
-                self.encodeProgress = Float(min(1, time.seconds / duration))
-                self.lock.unlock()
-            }
-            if let audioOut, let audioIn {
-                pump(audioOut, into: audioIn, queue: DispatchQueue(label: "parker.encode.audio"), group: group, onSample: nil)
-            }
-            group.notify(queue: .global()) { continuation.resume() }
+        var tracks = [MediaPump.Track(output: videoOut, input: videoIn, onSample: { [weak self] time in
+            guard let self else { return }
+            self.lock.lock()
+            self.encodeProgress = Float(min(1, time.seconds / duration))
+            self.lock.unlock()
+        })]
+        if let audioOut, let audioIn {
+            tracks.append(MediaPump.Track(output: audioOut, input: audioIn))
         }
+        let outcome = await MediaPump.run(tracks, reader: reader, writer: writer)
 
         lock.lock()
         let wasCancelled = cancelled
@@ -483,30 +496,18 @@ final class RecordingRenderer {
         self.writer = nil
         lock.unlock()
         if wasCancelled { throw CancellationError() }
+        if outcome == .stalled {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw RecordingProblem.stalled
+        }
+        if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         guard reader.status == .completed else {
             writer.cancelWriting()
             throw reader.error ?? CocoaError(.fileReadUnknown)
         }
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-    }
-
-    private func pump(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput, queue: DispatchQueue,
-                      group: DispatchGroup, onSample: ((CMTime) -> Void)?) {
-        group.enter()
-        var done = false
-        input.requestMediaDataWhenReady(on: queue) {
-            guard !done else { return }
-            while input.isReadyForMoreMediaData {
-                guard let buffer = output.copyNextSampleBuffer(), input.append(buffer) else {
-                    done = true
-                    input.markAsFinished()
-                    group.leave()
-                    return
-                }
-                onSample?(CMSampleBufferGetPresentationTimeStamp(buffer))
-            }
-        }
     }
 
     private func replace(_ url: URL, with tmp: URL) throws {
