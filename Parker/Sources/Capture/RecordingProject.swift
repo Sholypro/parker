@@ -397,6 +397,17 @@ final class RecordingRenderer {
     /// Reads the composition (camera drawn by the compositor) and encodes it with the hardware
     /// encoder set to favour speed, at about the bit rate of the original recording.
     /// AVAssetExportSession's "highest quality" preset encoded several times slower.
+    /// True when this Mac's H.264 encoder accepts `key` for a video of this size.
+    static func encoderSupports(_ key: CFString, width: Int, height: Int) -> Bool {
+        var supported: CFDictionary?
+        var encoderID: CFString?
+        let status = VTCopySupportedPropertyDictionaryForEncoder(
+            width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
+            encoderSpecification: nil, encoderIDOut: &encoderID, supportedPropertiesOut: &supported)
+        guard status == noErr, let dict = supported as? [String: Any] else { return false }
+        return dict[key as String] != nil
+    }
+
     private func encodeFast(_ built: RecordingComposer.Built, composition: AVVideoComposition,
                             outputSize: CGSize, screenURL: URL, to url: URL) async throws {
         let asset = built.asset
@@ -441,19 +452,29 @@ final class RecordingRenderer {
 
         let writer = try AVAssetWriter(url: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
-        let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        let width = Int(size.width) & ~1, height = Int(size.height) & ~1
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: Int(bitRate),
+            AVVideoExpectedSourceFrameRateKey: 30,
+            AVVideoMaxKeyFrameIntervalKey: 60,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+        ]
+        // Only some encoders (Apple silicon) know this key. Asking another one for it throws an
+        // Objective-C exception that ends the app: the export "crashed" on Intel Macs.
+        if Self.encoderSupports(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, width: width, height: height) {
+            compression[kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String] = true
+        }
+        let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(size.width) & ~1,
-            AVVideoHeightKey: Int(size.height) & ~1,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
             AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(bitRate),
-                AVVideoExpectedSourceFrameRateKey: 30,
-                AVVideoMaxKeyFrameIntervalKey: 60,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String: true,
-            ] as [String: Any],
-        ])
+            AVVideoCompressionPropertiesKey: compression,
+        ]
+        guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
+            throw RecordingProblem.unreadableRecording
+        }
+        let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         videoIn.expectsMediaDataInRealTime = false
         guard writer.canAdd(videoIn) else { throw CocoaError(.fileWriteUnknown) }
         writer.add(videoIn)
