@@ -26,8 +26,9 @@ jobs:
       - name: Rendu
         run: |
           mkdir -p previews
-          dist/Parker.app/Contents/MacOS/Parker --render-settings "$PWD/previews"
           dist/Parker.app/Contents/MacOS/Parker --render-editor "$PWD/previews"
+          # Les effets Metal ne se dessinent pas sur les Mac Intel virtuels
+          dist/Parker.app/Contents/MacOS/Parker --render-settings "$PWD/previews" || echo "::warning::réglages non rendus"
           ls -la previews
       - name: Publier sur ci-previews
         run: |
