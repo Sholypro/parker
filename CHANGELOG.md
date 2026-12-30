@@ -5,7 +5,7 @@ et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
 ## 2.41
-- Vidéo : l'export n'échoue plus avec « le format du fichier n'est pas correct ». Quand le son durait plus longtemps que la dernière image de l'écran, la vidéo entière était refusée. La dernière image reste maintenant affichée jusqu'à la fin du son (Mac).
+- Vidéo : l'export n'échoue plus avec « le format du fichier n'est pas correct ». Le son commence souvent un peu avant la première image de l'écran, et ce petit trou faisait refuser toute la vidéo. La première image couvre maintenant le début, et la dernière reste affichée si le son dure plus longtemps (Mac).
 
 ## 2.40
 - Montage : nouvelle fenêtre, avec l'aperçu, les réglages à droite et une timeline à plusieurs pistes (vidéo, zoom, scène, formes, textes) (Mac).

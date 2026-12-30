@@ -32,7 +32,7 @@ enum MontageSelfTest {
                   let track = composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw CocoaError(.fileReadUnknown) }
             try track.insertTimeRange(try await source.load(.timeRange), of: source, at: .zero)
         }
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { throw CocoaError(.fileWriteUnknown) }
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { throw CocoaError(.fileWriteUnknown) }
         session.outputURL = url
         session.outputFileType = .mp4
         await session.export()
@@ -190,11 +190,24 @@ enum MontageSelfTest {
         try FileManager.default.moveItem(at: project.screenURL, to: silent)
         try writeSound(to: voice, seconds: 5.5)
         try await join(video: silent, sound: voice, to: project.screenURL)
+        for track in try await AVURLAsset(url: project.screenURL).loadTracks(withMediaType: .video) {
+            print("SELFTEST piste image : \(try await track.load(.timeRange).end.seconds) s")
+        }
         for (name, edit) in [("sans montage", EditSettings()), ("avec montage", { var e = EditSettings(); e.style = MontageView.parker; return e }())] {
             (video, _, seconds) = try await export(edit)
             check("son plus long que l'image, \(name)", abs(seconds - 5.5) < 0.2, "\(seconds) s")
             p = try await pixel(video, 5.2, 0.3, 0.5)
             check("dernière image gardée, \(name)", isGreen(p), "\(p)")
+        }
+
+        // The sound also starts before the first image of the screen
+        try await CameraSelfTest.writeVideo(to: project.screenURL, size: CGSize(width: 1280, height: 720), color: (0, 204, 25), start: 0.4, duration: 3)
+        for (name, edit) in [("sans montage", EditSettings()), ("avec montage", { var e = EditSettings(); e.style = MontageView.parker; return e }())] {
+            (video, _, seconds) = try await export(edit)
+            p = try await pixel(video, 0.1, 0.3, 0.5)
+            check("image en retard au début, \(name)", isGreen(p), "\(p) \(seconds) s")
+            p = try await pixel(video, 2, 0.3, 0.5)
+            check("suite de la vidéo, \(name)", isGreen(p), "\(p)")
         }
 
         // Old projects (without the new settings) still open

@@ -194,7 +194,7 @@ enum RecordingComposer {
             throw CocoaError(.fileWriteUnknown)
         }
         let screenRange = try await screenVideo.load(.timeRange)
-        insert(pieces, from: screenVideo, sourceRange: screenRange, offset: .zero, into: screenTrack)
+        insert(pieces, from: screenVideo, sourceRange: screenRange, offset: .zero, into: screenTrack, fillStart: true)
 
         for audio in try await screen.loadTracks(withMediaType: .audio) {
             let range = try await audio.load(.timeRange)
@@ -264,7 +264,7 @@ enum RecordingComposer {
     /// Lays each kept piece of `source` one after the other. `offset` moves the source's own
     /// times onto the recording's time line.
     private static func insert(_ pieces: [CMTimeRange], from source: AVAssetTrack, sourceRange: CMTimeRange,
-                               offset: CMTime, into track: AVMutableCompositionTrack) {
+                               offset: CMTime, into track: AVMutableCompositionTrack, fillStart: Bool = false) {
         var cursor = CMTime.zero
         for piece in pieces {
             // Piece in the source's own times
@@ -272,7 +272,15 @@ enum RecordingComposer {
             let available = wanted.intersection(sourceRange)
             if available.duration.seconds > 0 {
                 let at = CMTimeAdd(cursor, CMTimeSubtract(available.start, wanted.start))
+                let gap = CMTimeSubtract(at, cursor)
                 do {
+                    if fillStart, gap.seconds > 0.0005 {
+                        // The sound starts a little before the first image of the screen: that
+                        // image covers the beginning (a hole there made every export fail)
+                        let frame = CMTimeRange(start: available.start, duration: CMTimeMinimum(CMTime(value: 1, timescale: 30), available.duration))
+                        try track.insertTimeRange(frame, of: source, at: cursor)
+                        track.scaleTimeRange(CMTimeRange(start: cursor, duration: frame.duration), toDuration: gap)
+                    }
                     try track.insertTimeRange(available, of: source, at: at)
                 } catch {
                     NSLog("Parker: insertion impossible (\(error))")
