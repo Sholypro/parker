@@ -4,13 +4,19 @@ name: UI preview
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Machine (macos-15-intel si les Mac arm64 sont saturés)"
+        default: macos-15
+        type: choice
+        options: [macos-15, macos-15-intel, macos-14]
 
 permissions:
   contents: write
 
 jobs:
   render:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Compiler Parker.app
@@ -21,6 +27,7 @@ jobs:
         run: |
           mkdir -p previews
           dist/Parker.app/Contents/MacOS/Parker --render-settings "$PWD/previews"
+          dist/Parker.app/Contents/MacOS/Parker --render-editor "$PWD/previews"
           ls -la previews
       - name: Publier sur ci-previews
         run: |

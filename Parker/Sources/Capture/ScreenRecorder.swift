@@ -72,6 +72,10 @@ class ScreenRecorder: NSObject {
     private var cameraWriter: AVAssetWriter?
     private var cameraWriterInput: AVAssetWriterInput?
     private var cameraWriterFailed = false
+    // Mouse path and clicks (and shortcuts, if the option is on), for the editor's zooms
+    private let inputRecorder = InputRecorder()
+    private var inputPauseBegin: CMTime?
+    private var inputPaused: CMTime = .zero
 
     func startFullscreen() {
         Task {
@@ -558,10 +562,13 @@ class ScreenRecorder: NSObject {
         self.cameraPaused = .zero
         self.cameraFrameCount = 0
         self.cameraFirstSeconds = nil
+        self.inputPauseBegin = nil
+        self.inputPaused = .zero
 
         let areaRect = cropRect
         await MainActor.run {
             showRecordingToolbar()
+            inputRecorder.start(area: recordingArea, queue: sampleQueue) { [weak self] in self?.inputSeconds() }
             if let rect = areaRect, borderWindow == nil {
                 showAreaBorder(cgRect: rect)
             }
@@ -579,6 +586,7 @@ class ScreenRecorder: NSObject {
         let layout = currentCameraLayout()
         // Immediate feedback: the toolbar goes, the card says the video is being finished
         dismissToolbar()
+        inputRecorder.stop()
         onFinalizing?()
 
         Task {
@@ -627,6 +635,7 @@ class ScreenRecorder: NSObject {
                 self.audioInput?.markAsFinished()
                 self.micInput?.markAsFinished()
                 self.cameraWriterInput?.markAsFinished()
+                if let project = self.project { self.inputRecorder.save(to: project.inputURL) }
                 continuation.resume()
             }
         }
@@ -657,6 +666,22 @@ class ScreenRecorder: NSObject {
         project.save()
         self.project = nil
         return .success(project)
+    }
+
+    /// Recording time of now, on the same clock as the camera. nil while paused or before the
+    /// first screen frame. Sample queue only.
+    private func inputSeconds() -> Double? {
+        guard isRecording, let start = firstSampleHost else { return nil }
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        if isPaused {
+            if inputPauseBegin == nil { inputPauseBegin = now }
+            return nil
+        }
+        if let begin = inputPauseBegin {
+            inputPaused = CMTimeAdd(inputPaused, CMTimeSubtract(now, begin))
+            inputPauseBegin = nil
+        }
+        return max(0, CMTimeSubtract(CMTimeSubtract(now, start), inputPaused).seconds)
     }
 
     /// Camera frame (sample queue): written to the project's camera file on the screen's time line.
@@ -1076,6 +1101,7 @@ class ScreenRecorder: NSObject {
 
         let layout = currentCameraLayout()
         dismissToolbar()
+        inputRecorder.stop()
         Toast.showActivity(message: "Finalisation de l'enregistrement…", state: .working)
         Task {
             let result = await finishWriting(layout: layout)

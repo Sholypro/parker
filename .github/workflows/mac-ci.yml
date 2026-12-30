@@ -44,6 +44,9 @@ jobs:
       - name: Test caméra du montage
         working-directory: Parker
         run: .build/release/Parker --selftest-camera
+      - name: Test rendu du montage (fond, zoom, scènes, formes, vitesse, sous-titres)
+        working-directory: Parker
+        run: .build/release/Parker --selftest-montage
       - name: Test durée de finalisation (4K + caméra)
         working-directory: Parker
         run: .build/release/Parker --selftest-camera-big

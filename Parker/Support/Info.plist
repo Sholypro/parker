@@ -32,6 +32,8 @@
     <string>Parker a besoin de la caméra pour afficher ta bulle webcam dans tes vidéos d'écran.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Parker a besoin du micro pour enregistrer le son avec tes vidéos d'écran.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Parker transcrit le son de tes vidéos en sous-titres, directement sur ton Mac.</string>
     <key>NSAccessibilityUsageDescription</key>
     <string>Parker a besoin de l'accessibilité pour les raccourcis globaux et l'auto-scroll de la capture défilante.</string>
 </dict>

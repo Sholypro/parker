@@ -137,9 +137,7 @@ final class RecordingThumbnailController: NSObject {
         guard let built = try? await RecordingComposer.build(project) else { return }
         await MainActor.run {
             let item = AVPlayerItem(asset: built.asset)
-            item.videoComposition = built.videoComposition.map {
-                RecordingComposer.videoComposition($0, with: project.layout)
-            }
+            item.videoComposition = built.videoComposition
             self.player.isMuted = true
             self.player.replaceCurrentItem(with: item)
             self.loopObserver = NotificationCenter.default.addObserver(

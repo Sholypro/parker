@@ -14,6 +14,14 @@ struct ParkerApp {
         if args.contains("--selftest-camera-big") {
             exit(CameraSelfTest.run(big: true))
         }
+        if args.contains("--selftest-montage") {
+            exit(MontageSelfTest.run())
+        }
+        if let i = args.firstIndex(of: "--render-editor"), i + 1 < args.count {
+            _ = NSApplication.shared
+            MontageSnapshot.render(to: args[i + 1])
+            return
+        }
         if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count {
             _ = NSApplication.shared
             MainActor.assumeIsolated { SettingsSnapshot.render(to: args[i + 1]) }

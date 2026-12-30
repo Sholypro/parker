@@ -127,8 +127,8 @@ enum CameraSelfTest {
     }
 
     /// Same writer setup as the recorder's camera file: session at zero, frames at given times.
-    private static func writeVideo(to url: URL, size: CGSize, color: (UInt8, UInt8, UInt8),
-                                   start: Double, duration: Double, fps: Int = 30) async throws {
+    static func writeVideo(to url: URL, size: CGSize, color: (UInt8, UInt8, UInt8), start: Double, duration: Double,
+                           fps: Int = 30, paint: ((CGContext, Double) -> Void)? = nil) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(url: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -149,7 +149,7 @@ enum CameraSelfTest {
         var filled: CVPixelBuffer?
         for i in 0..<frames {
             while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
-            if let filled {
+            if let filled, paint == nil {
                 adaptor.append(filled, withPresentationTime: CMTime(seconds: start + Double(i) / Double(fps), preferredTimescale: 600))
                 continue
             }
@@ -164,6 +164,14 @@ enum CameraSelfTest {
             while p + 3 < bytes {
                 base[p] = color.2; base[p + 1] = color.1; base[p + 2] = color.0; base[p + 3] = 255
                 p += 4
+            }
+            if let paint, let ctx = CGContext(data: base, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                              bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                // Origin at the top left, like the editor
+                ctx.translateBy(x: 0, y: size.height)
+                ctx.scaleBy(x: 1, y: -1)
+                paint(ctx, Double(i) / Double(fps))
             }
             CVPixelBufferUnlockBaseAddress(buffer, [])
             adaptor.append(buffer, withPresentationTime: CMTime(seconds: start + Double(i) / Double(fps), preferredTimescale: 600))

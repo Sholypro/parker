@@ -1,7 +1,6 @@
 import Cocoa
 import AVFoundation
 import CoreImage
-import Metal
 import VideoToolbox
 
 /// Where the webcam bubble sits in the final video. Coordinates are fractions of the video,
@@ -22,6 +21,8 @@ struct Segment: Codable, Equatable {
     var start: Double
     var end: Double
     var removed: Bool = false
+    /// Playing speed of the piece (nil: normal).
+    var speed: Double?
 }
 
 /// One screen recording kept editable: the screen video (sound included) and, if the camera
@@ -43,6 +44,8 @@ struct RecordingProject: Codable {
     var cameraFirstSeconds: Double?
     /// Export quality chosen in the editor: maximum height in pixels. nil: default (1440p), 0: as recorded.
     var exportMaxHeight: Int?
+    /// Background, zooms, scenes, shapes, captions… (nil: never edited).
+    var edit: EditSettings?
     static let defaultExportHeight = 1440
     /// Height limit actually applied to the finished video (0: none).
     var effectiveExportHeight: Int { exportMaxHeight ?? Self.defaultExportHeight }
@@ -54,18 +57,19 @@ struct RecordingProject: Codable {
     }
 
     /// What ends up in the video: kept pieces inside the start and end handles, in order.
-    func keptRanges(duration: Double) -> [(start: Double, end: Double)] {
+    func keptPieces(duration: Double) -> [KeptPiece] {
         let lo = max(0, trimStart)
         let hi = min(trimEnd ?? duration, duration)
-        var result: [(start: Double, end: Double)] = []
+        var result: [KeptPiece] = []
         for segment in allSegments(duration: duration) where !segment.removed {
             let s = max(segment.start, lo)
             let e = min(segment.end, hi)
+            let speed = segment.speed ?? 1
             guard e - s > 0.01 else { continue }
-            if let last = result.last, abs(last.end - s) < 0.01 {
+            if let last = result.last, abs(last.end - s) < 0.01, last.speed == speed {
                 result[result.count - 1].end = e
             } else {
-                result.append((s, e))
+                result.append(KeptPiece(start: s, end: e, speed: speed))
             }
         }
         return result
@@ -74,6 +78,7 @@ struct RecordingProject: Codable {
     var folder: URL { Self.projectsDirectory.appendingPathComponent(id, isDirectory: true) }
     var screenURL: URL { folder.appendingPathComponent("screen.mp4") }
     var cameraURL: URL { folder.appendingPathComponent("camera.mp4") }
+    var inputURL: URL { folder.appendingPathComponent("input.json") }
     var outputURL: URL { URL(fileURLWithPath: outputPath) }
     private var jsonURL: URL { folder.appendingPathComponent("project.json") }
 
@@ -102,6 +107,13 @@ struct RecordingProject: Codable {
         if let data = try? JSONEncoder().encode(self) {
             try? data.write(to: jsonURL, options: .atomic)
         }
+    }
+
+    /// Same project with its last saved edits.
+    static func reload(_ project: RecordingProject) -> RecordingProject {
+        guard let data = try? Data(contentsOf: project.jsonURL),
+              let saved = try? JSONDecoder().decode(RecordingProject.self, from: data) else { return project }
+        return saved
     }
 
     /// The project that produced this finished video, if it is still on disk.
@@ -146,10 +158,12 @@ enum RecordingComposer {
         let duration: CMTime
     }
 
-    /// Screen + sound + (optionally) the camera bubble drawn by `CameraOverlayCompositor`.
-    /// `ranges` (seconds): pieces to keep, played one after the other. nil: the whole recording.
-    static func build(_ project: RecordingProject, ranges: [(start: Double, end: Double)]? = nil,
-                      withCamera: Bool = true) async throws -> Built {
+    /// Screen + sound + camera, drawn by `SceneCompositor`.
+    /// `pieces`: what to keep, played one after the other. nil: the whole recording.
+    /// `draw`: always give a video composition, even when there is nothing to add to the screen.
+    static func build(_ project: RecordingProject, pieces kept: [KeptPiece]? = nil,
+                      withCamera: Bool = true, draw: Bool = false) async throws -> Built {
+        let drawn = draw || (project.edit?.needsDrawing ?? false)
         let screen = AVURLAsset(url: project.screenURL)
         guard let screenVideo = try await screen.loadTracks(withMediaType: .video).first else {
             throw CocoaError(.fileReadCorruptFile)
@@ -166,11 +180,11 @@ enum RecordingComposer {
             cameraSource = try? await camera.loadTracks(withMediaType: .video).first
         }
         defer { withExtendedLifetime(cameraAsset) {} }
-        if cameraSource == nil && ranges == nil {
+        if cameraSource == nil && kept == nil && !drawn {
             return Built(asset: screen, videoComposition: nil, duration: sourceDuration)
         }
 
-        let pieces: [CMTimeRange] = (ranges ?? [(0, sourceDuration.seconds)]).map {
+        let pieces: [CMTimeRange] = (kept ?? [KeptPiece(start: 0, end: sourceDuration.seconds)]).map {
             CMTimeRange(start: CMTime(seconds: $0.start, preferredTimescale: 600),
                         end: CMTimeMinimum(CMTime(seconds: $0.end, preferredTimescale: 600), sourceDuration))
         }
@@ -217,23 +231,32 @@ enum RecordingComposer {
             }
         }
 
+        // Speeds, from the last piece to the first: a change never moves the pieces still to do
+        if let kept {
+            var starts: [CMTime] = [], cursor = CMTime.zero
+            for piece in pieces { starts.append(cursor); cursor = CMTimeAdd(cursor, piece.duration) }
+            for i in kept.indices.reversed() where kept[i].speed != 1 {
+                composition.scaleTimeRange(CMTimeRange(start: starts[i], duration: pieces[i].duration),
+                                           toDuration: CMTimeMultiplyByFloat64(pieces[i].duration, multiplier: 1 / kept[i].speed))
+            }
+        }
+
         let duration = composition.duration
-        guard cameraTrackID != kCMPersistentTrackID_Invalid else {
+        let hasCamera = cameraTrackID != kCMPersistentTrackID_Invalid
+        guard hasCamera || drawn else {
             return Built(asset: composition, videoComposition: nil, duration: duration)
         }
 
-        let renderSize = try await screenVideo.load(.naturalSize)
+        let source = try await screenVideo.load(.naturalSize)
+        let scene = RenderScene(project: project, source: source, input: InputTrack.load(from: project.inputURL),
+                                hasCamera: hasCamera, map: kept.map { TimeMap(pieces: $0) })
         let videoComposition = AVMutableVideoComposition()
-        videoComposition.customVideoCompositorClass = CameraOverlayCompositor.self
-        videoComposition.renderSize = renderSize
+        videoComposition.customVideoCompositorClass = SceneCompositor.self
+        videoComposition.renderSize = scene.canvasSize
         videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
         videoComposition.instructions = [
-            CameraOverlayInstruction(
-                timeRange: CMTimeRange(start: .zero, duration: duration),
-                screenTrackID: screenTrack.trackID,
-                cameraTrackID: cameraTrackID,
-                layout: project.layout
-            ),
+            SceneInstruction(timeRange: CMTimeRange(start: .zero, duration: duration),
+                             screenTrackID: screenTrack.trackID, cameraTrackID: cameraTrackID, scene: scene),
         ]
         return Built(asset: composition, videoComposition: videoComposition, duration: duration)
     }
@@ -259,19 +282,33 @@ enum RecordingComposer {
         }
     }
 
-    /// Same composition with a new bubble layout (used live by the editor).
-    static func videoComposition(_ base: AVVideoComposition, with layout: CameraLayout) -> AVVideoComposition {
+    static func scene(of composition: AVVideoComposition?) -> RenderScene? {
+        (composition?.instructions.first as? SceneInstruction)?.scene
+    }
+
+    /// Same composition with another scene (used live by the editor), drawn at `size`.
+    static func videoComposition(_ base: AVVideoComposition, scene: RenderScene, size: CGSize) -> AVVideoComposition {
         guard let copy = base.mutableCopy() as? AVMutableVideoComposition else { return base }
+        copy.renderSize = size
         copy.instructions = base.instructions.compactMap { instruction in
-            guard let old = instruction as? CameraOverlayInstruction else { return instruction }
-            return CameraOverlayInstruction(
-                timeRange: old.timeRange,
-                screenTrackID: old.screenTrackID,
-                cameraTrackID: old.cameraTrackID,
-                layout: layout
-            )
+            guard let old = instruction as? SceneInstruction else { return instruction }
+            return SceneInstruction(timeRange: old.timeRange, screenTrackID: old.screenTrackID,
+                                    cameraTrackID: old.cameraTrackID, scene: scene)
         }
         return copy
+    }
+
+    /// Volume of the finished video. nil: as recorded.
+    static func audioMix(for asset: AVAsset, style: VideoStyle?) async -> AVAudioMix? {
+        guard let style, style.muted || style.volume < 0.999 else { return nil }
+        let tracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = tracks.map { track in
+            let p = AVMutableAudioMixInputParameters(track: track)
+            p.setVolume(style.muted ? 0 : Float(style.volume), at: .zero)
+            return p
+        }
+        return mix
     }
 }
 
@@ -307,49 +344,53 @@ final class RecordingRenderer {
     func render(_ project: RecordingProject) async throws {
         cancel()
         let sourceDuration = (try? await AVURLAsset(url: project.screenURL).load(.duration).seconds) ?? 0
-        let kept = project.keptRanges(duration: sourceDuration)
+        let kept = project.keptPieces(duration: sourceDuration)
         guard !kept.isEmpty else { throw CocoaError(.fileWriteUnknown) }
-        let isFull = kept.count == 1 && kept[0].start < 0.01 && kept[0].end >= sourceDuration - 0.01
-        // Camera hidden: nothing to draw, so the video is copied instead of re-encoded
-        let built = try await RecordingComposer.build(project, ranges: isFull ? nil : kept,
-                                                      withCamera: project.layout.visible)
+        let isFull = kept.count == 1 && kept[0].start < 0.01 && kept[0].end >= sourceDuration - 0.01 && kept[0].speed == 1
+        let style = project.edit?.style
+        let changesSound = style.map { $0.muted || $0.volume < 0.999 } ?? false
+        let changesSpeed = kept.contains { $0.speed != 1 }
 
         let output = project.outputURL
         let fm = FileManager.default
         try? fm.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
         let tmp = output.deletingLastPathComponent().appendingPathComponent(".parker-\(UUID().uuidString).mp4")
 
+        // Camera hidden and never shown by a scene: nothing to draw, the video is copied
+        let cameraUsed = project.layout.visible || !(project.edit?.scenes.isEmpty ?? true)
+        var built = try await RecordingComposer.build(project, pieces: isFull ? nil : kept, withCamera: cameraUsed)
+
         // Export quality: a smaller size than the recording means re-encoding
-        var sourceSize = CGSize.zero
-        if let track = try? await AVURLAsset(url: project.screenURL).loadTracks(withMediaType: .video).first,
-           let natural = try? await track.load(.naturalSize) {
-            sourceSize = natural
-        }
-        var outputSize = built.videoComposition?.renderSize ?? sourceSize
         let limit = project.effectiveExportHeight
-        if limit > 0, outputSize.height > CGFloat(limit) + 1 {
-            let scale = CGFloat(limit) / outputSize.height
-            outputSize = CGSize(width: (outputSize.width * scale / 2).rounded() * 2, height: CGFloat(limit))
+        var tooBig = false
+        if built.videoComposition == nil,
+           let track = try? await AVURLAsset(url: project.screenURL).loadTracks(withMediaType: .video).first,
+           let natural = try? await track.load(.naturalSize) {
+            tooBig = limit > 0 && min(natural.width, natural.height) > CGFloat(limit) + 1
         }
-        let resized = outputSize.height < (built.videoComposition?.renderSize ?? sourceSize).height - 1
 
         // Nothing to draw, nothing cut, same size: the screen file is the result
-        if built.videoComposition == nil && isFull && !resized {
+        if built.videoComposition == nil && isFull && !tooBig && !changesSound {
             try fm.copyItem(at: project.screenURL, to: tmp)
             try replace(output, with: tmp)
             return
         }
 
-        // Camera to draw or smaller size: our own encoder, tuned for speed (see encodeFast)
-        if built.videoComposition != nil || resized {
-            var composition = built.videoComposition
-            if composition == nil {
-                composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: built.asset)
+        // Something to draw, smaller size, other speed or volume: our own encoder (see encodeFast)
+        if built.videoComposition != nil || tooBig || changesSound || changesSpeed {
+            if built.videoComposition == nil {
+                built = try await RecordingComposer.build(project, pieces: isFull ? nil : kept, withCamera: false, draw: true)
             }
+            guard let composition = built.videoComposition, let scene = RecordingComposer.scene(of: composition) else {
+                throw RecordingProblem.unreadableRecording
+            }
+            let size = scene.outputSize(limit: limit)
+            let mix = await RecordingComposer.audioMix(for: built.asset, style: style)
             lock.lock(); cancelled = false; encodeProgress = 0; lock.unlock()
             do {
-                try await encodeFast(built, composition: composition!, outputSize: outputSize,
-                                     screenURL: project.screenURL, to: tmp)
+                try await encodeFast(built, composition: RecordingComposer.videoComposition(composition, scene: scene, size: size),
+                                     audioMix: mix, styled: project.edit?.needsDrawing ?? false,
+                                     outputSize: size, screenURL: project.screenURL, to: tmp)
             } catch {
                 try? fm.removeItem(at: tmp)
                 throw error
@@ -394,9 +435,6 @@ final class RecordingRenderer {
         try replace(output, with: tmp)
     }
 
-    /// Reads the composition (camera drawn by the compositor) and encodes it with the hardware
-    /// encoder set to favour speed, at about the bit rate of the original recording.
-    /// AVAssetExportSession's "highest quality" preset encoded several times slower.
     /// True when this Mac's H.264 encoder accepts `key` for a video of this size.
     static func encoderSupports(_ key: CFString, width: Int, height: Int) -> Bool {
         var supported: CFDictionary?
@@ -408,8 +446,11 @@ final class RecordingRenderer {
         return dict[key as String] != nil
     }
 
-    private func encodeFast(_ built: RecordingComposer.Built, composition: AVVideoComposition,
-                            outputSize: CGSize, screenURL: URL, to url: URL) async throws {
+    /// Reads the composition (drawn by the compositor) and encodes it with the hardware
+    /// encoder set to favour speed, at about the bit rate of the original recording.
+    /// AVAssetExportSession's "highest quality" preset encoded several times slower.
+    private func encodeFast(_ built: RecordingComposer.Built, composition: AVVideoComposition, audioMix: AVAudioMix?,
+                            styled: Bool, outputSize: CGSize, screenURL: URL, to url: URL) async throws {
         let asset = built.asset
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
@@ -419,10 +460,13 @@ final class RecordingRenderer {
         // Bit rate of the original screen file, within sensible limits
         var bitRate = Double(size.width * size.height) * 30 * 0.12
         if let track = try? await AVURLAsset(url: screenURL).loadTracks(withMediaType: .video).first,
-           let rate = try? await track.load(.estimatedDataRate), rate > 0 {
+           let rate = try? await track.load(.estimatedDataRate), rate > 0,
+           let natural = try? await track.load(.naturalSize) {
             // Same quality per pixel as the recording, fewer pixels when the size is reduced
-            let shrink = size.height / max(composition.renderSize.height, 1)
-            bitRate = Double(rate) * 1.1 * Double(min(1, shrink * shrink))
+            let shrink = Double(size.width * size.height) / Double(max(natural.width * natural.height, 1))
+            // Zooms and moving backgrounds change every pixel: never too low for them
+            let floor = styled ? Double(size.width * size.height) * 30 * 0.08 : 0
+            bitRate = max(Double(rate) * 1.1 * min(1, shrink), floor)
         }
         bitRate = min(max(bitRate, 4_000_000), 60_000_000)
 
@@ -447,6 +491,8 @@ final class RecordingRenderer {
                 AVLinearPCMIsBigEndianKey: false,
                 AVLinearPCMIsNonInterleaved: false,
             ])
+            out.audioMix = audioMix
+            out.audioTimePitchAlgorithm = .spectral   // voices keep their pitch at other speeds
             if reader.canAdd(out) { reader.add(out); audioOut = out }
         }
 
@@ -541,9 +587,9 @@ final class RecordingRenderer {
     }
 }
 
-// MARK: - Compositor: draws the round, mirrored camera over the screen
+// MARK: - Compositor
 
-final class CameraOverlayInstruction: NSObject, AVVideoCompositionInstructionProtocol {
+final class SceneInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let timeRange: CMTimeRange
     let enablePostProcessing = false
     let containsTweening = true
@@ -552,20 +598,20 @@ final class CameraOverlayInstruction: NSObject, AVVideoCompositionInstructionPro
 
     let screenTrackID: CMPersistentTrackID
     let cameraTrackID: CMPersistentTrackID
-    let layout: CameraLayout
+    let scene: RenderScene
 
-    init(timeRange: CMTimeRange, screenTrackID: CMPersistentTrackID, cameraTrackID: CMPersistentTrackID, layout: CameraLayout) {
+    init(timeRange: CMTimeRange, screenTrackID: CMPersistentTrackID, cameraTrackID: CMPersistentTrackID, scene: RenderScene) {
         self.timeRange = timeRange
         self.screenTrackID = screenTrackID
         self.cameraTrackID = cameraTrackID
-        self.layout = layout
+        self.scene = scene
         var ids = [NSNumber(value: screenTrackID)]
         if cameraTrackID != kCMPersistentTrackID_Invalid { ids.append(NSNumber(value: cameraTrackID)) }
         self.requiredSourceTrackIDs = ids
     }
 }
 
-final class CameraOverlayCompositor: NSObject, AVVideoCompositing {
+final class SceneCompositor: NSObject, AVVideoCompositing {
     // Frames stay in the video's own format (YUV 4:2:0, what the decoder gives and the encoder
     // takes): no full-frame conversion to RGB and back for every frame. BGRA is still accepted.
     private static let pixelFormats: [String: Any] = [
@@ -583,103 +629,26 @@ final class CameraOverlayCompositor: NSObject, AVVideoCompositing {
     var sourcePixelBufferAttributes: [String: Any]? { Self.pixelFormats }
     var requiredPixelBufferAttributesForRenderContext: [String: Any] { Self.outputFormat }
 
-    /// GPU context without color management: pixels are copied as they are (the screen already
-    /// is in the video's color space), which removes two full-frame conversions per frame.
-    private let context: CIContext = {
-        let options: [CIContextOption: Any] = [
-            .workingColorSpace: NSNull(),
-            .outputColorSpace: NSNull(),
-            .cacheIntermediates: false,
-        ]
-        if let device = MTLCreateSystemDefaultDevice() {
-            return CIContext(mtlDevice: device, options: options)
-        }
-        return CIContext(options: options)
-    }()
-
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
-        guard let instruction = request.videoCompositionInstruction as? CameraOverlayInstruction,
-              let screenBuffer = request.sourceFrame(byTrackID: instruction.screenTrackID),
-              let output = request.renderContext.newPixelBuffer() else {
-            request.finish(with: CocoaError(.fileReadCorruptFile))
-            return
+        autoreleasepool {
+            guard let instruction = request.videoCompositionInstruction as? SceneInstruction,
+                  let screenBuffer = request.sourceFrame(byTrackID: instruction.screenTrackID),
+                  let output = request.renderContext.newPixelBuffer() else {
+                request.finish(with: CocoaError(.fileReadCorruptFile))
+                return
+            }
+            let screen = CIImage(cvPixelBuffer: screenBuffer, options: SceneRenderer.raw)
+            let camera = instruction.cameraTrackID == kCMPersistentTrackID_Invalid ? nil
+                : request.sourceFrame(byTrackID: instruction.cameraTrackID).map { CIImage(cvPixelBuffer: $0, options: SceneRenderer.raw) }
+            let size = CGSize(width: CVPixelBufferGetWidth(output), height: CVPixelBufferGetHeight(output))
+            let t = request.compositionTime.seconds
+            let time = instruction.scene.map?.source(t) ?? t
+            let renderer = SceneRenderer.shared
+            let image = renderer.render(instruction.scene, screen: screen, camera: camera, time: time, size: size)
+            renderer.context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: nil)
+            request.finish(withComposedVideoFrame: output)
         }
-        let raw: [CIImageOption: Any] = [.colorSpace: NSNull()]
-        var image = CIImage(cvPixelBuffer: screenBuffer, options: raw)
-        let extent = image.extent
-
-        if instruction.layout.visible,
-           instruction.cameraTrackID != kCMPersistentTrackID_Invalid,
-           let cameraBuffer = request.sourceFrame(byTrackID: instruction.cameraTrackID) {
-            image = Self.overlay(camera: CIImage(cvPixelBuffer: cameraBuffer, options: raw), on: image,
-                                 layout: instruction.layout)
-        }
-
-        context.render(image.cropped(to: extent), to: output, bounds: extent, colorSpace: nil)
-        request.finish(withComposedVideoFrame: output)
-    }
-
-    /// Draws the round, mirrored camera over the screen. Every filter works on the bubble's
-    /// square only (not on the whole 4K frame), then the bubble is laid over the screen.
-    static func overlay(camera: CIImage, on screen: CIImage, layout: CameraLayout) -> CIImage {
-        let W = screen.extent.width
-        let H = screen.extent.height
-        let diameter = (CGFloat(layout.size) * min(W, H)).rounded()
-        let radius = diameter / 2
-        let cx = (CGFloat(layout.centerX) * W).rounded()
-        let cy = ((1 - CGFloat(layout.centerY)) * H).rounded()   // Core Image: origin bottom-left
-        let box = CGRect(x: cx - radius, y: cy - radius, width: diameter, height: diameter)
-
-        // Square crop of the camera, mirrored like the on-screen bubble, scaled and placed
-        let ce = camera.extent
-        let side = min(ce.width, ce.height)
-        var cam = camera.cropped(to: CGRect(x: ce.midX - side / 2, y: ce.midY - side / 2, width: side, height: side))
-        cam = cam.transformed(by: CGAffineTransform(translationX: -cam.extent.minX, y: -cam.extent.minY))
-        let scale = diameter / side
-        cam = cam.transformed(by: CGAffineTransform(scaleX: -scale, y: scale)
-            .concatenating(CGAffineTransform(translationX: box.minX + diameter, y: box.minY)))
-            .cropped(to: box)
-
-        let center = CIVector(x: cx, y: cy)
-        func disk(_ r: CGFloat, in rect: CGRect) -> CIImage {
-            CIFilter(name: "CIRadialGradient", parameters: [
-                "inputCenter": center,
-                "inputRadius0": max(0, r - 0.75),
-                "inputRadius1": r + 0.75,
-                "inputColor0": CIColor.white,
-                "inputColor1": CIColor.black,
-            ])?.outputImage?.cropped(to: rect) ?? CIImage.empty()
-        }
-
-        // Soft shadow under the bubble (its own small square)
-        let shadowBox = box.insetBy(dx: -radius * 0.15, dy: -radius * 0.2)
-        let shadow = CIFilter(name: "CIRadialGradient", parameters: [
-            "inputCenter": CIVector(x: cx, y: cy - diameter * 0.03),
-            "inputRadius0": radius * 0.9,
-            "inputRadius1": radius * 1.12,
-            "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0.35),
-            "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
-        ])?.outputImage?.cropped(to: shadowBox) ?? CIImage.empty()
-
-        // Camera cut into a circle, transparent around it
-        let round = cam.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: CIImage.empty(),
-            kCIInputMaskImageKey: disk(radius, in: box),
-        ]).cropped(to: box)
-
-        // Thin white ring, like the bubble on screen
-        let ringWidth = max(2, diameter * 0.018)
-        let ringMask = disk(radius - ringWidth, in: box).applyingFilter("CISubtractBlendMode", parameters: [
-            kCIInputBackgroundImageKey: disk(radius, in: box),
-        ])
-        let ring = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.92)).cropped(to: box)
-            .applyingFilter("CIBlendWithMask", parameters: [
-                kCIInputBackgroundImageKey: CIImage.empty(),
-                kCIInputMaskImageKey: ringMask,
-            ]).cropped(to: box)
-
-        return ring.composited(over: round).composited(over: shadow).composited(over: screen)
     }
 }
