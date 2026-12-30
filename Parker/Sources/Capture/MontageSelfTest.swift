@@ -15,6 +15,30 @@ enum MontageSelfTest {
         return code
     }
 
+    private static func writeSound(to url: URL, seconds: Double) throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * 48_000)),
+              let data = buffer.floatChannelData else { throw CocoaError(.fileWriteUnknown) }
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<Int(buffer.frameLength) { data[0][i] = sin(Float(i) * 0.05) * 0.2; data[1][i] = data[0][i] }
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
+
+    private static func join(video: URL, sound: URL, to url: URL) async throws {
+        let composition = AVMutableComposition()
+        for (file, type) in [(video, AVMediaType.video), (sound, .audio)] {
+            let asset = AVURLAsset(url: file)
+            guard let source = try await asset.loadTracks(withMediaType: type).first,
+                  let track = composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw CocoaError(.fileReadUnknown) }
+            try track.insertTimeRange(try await source.load(.timeRange), of: source, at: .zero)
+        }
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { throw CocoaError(.fileWriteUnknown) }
+        session.outputURL = url
+        session.outputFileType = .mp4
+        await session.export()
+        guard session.status == .completed else { throw session.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
     private static func test() async throws -> Int32 {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("parker-montage-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -160,6 +184,18 @@ enum MontageSelfTest {
         }
         let before = try await pixel(video, 0.8, 0.7, 0.4), during = try await pixel(video, 1.5, 0.7, 0.4)
         check("zoom calé après une coupe", !isGreen(before) && isGreen(during), "\(before) \(during)")
+
+        // A real recording: the sound goes on after the last image of the screen
+        let silent = folder.appendingPathComponent("silent.mp4"), voice = folder.appendingPathComponent("voice.caf")
+        try FileManager.default.moveItem(at: project.screenURL, to: silent)
+        try writeSound(to: voice, seconds: 5.5)
+        try await join(video: silent, sound: voice, to: project.screenURL)
+        for (name, edit) in [("sans montage", EditSettings()), ("avec montage", { var e = EditSettings(); e.style = MontageView.parker; return e }())] {
+            (video, _, seconds) = try await export(edit)
+            check("son plus long que l'image, \(name)", abs(seconds - 5.5) < 0.2, "\(seconds) s")
+            p = try await pixel(video, 5.2, 0.3, 0.5)
+            check("dernière image gardée, \(name)", isGreen(p), "\(p)")
+        }
 
         // Old projects (without the new settings) still open
         let old = #"{"id":"x","outputPath":"/tmp/a.mp4","hasCamera":true,"layout":{"centerX":0.8,"centerY":0.8,"size":0.2,"visible":true},"trimStart":0,"segments":[{"start":0,"end":2,"removed":false}]}"#

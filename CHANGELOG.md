@@ -4,6 +4,9 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.41
+- Vidéo : l'export n'échoue plus avec « le format du fichier n'est pas correct ». Quand le son durait plus longtemps que la dernière image de l'écran, la vidéo entière était refusée. La dernière image reste maintenant affichée jusqu'à la fin du son (Mac).
+
 ## 2.40
 - Montage : nouvelle fenêtre, avec l'aperçu, les réglages à droite et une timeline à plusieurs pistes (vidéo, zoom, scène, formes, textes) (Mac).
 - Montage : fonds derrière la vidéo (fonds Parker, dégradé, couleur, animé, image, bureau), avec marge, coins arrondis, ombre, bordure, encoche et cadre de fenêtre ou de navigateur (Mac).

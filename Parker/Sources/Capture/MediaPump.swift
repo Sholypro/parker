@@ -99,11 +99,13 @@ enum RecordingProblem: LocalizedError {
     case stalled
     case unreadableRecording
     case noFrames
+    case noDrawingMemory
 
     var errorDescription: String? {
         switch self {
         case .stalled: return "la préparation s'est bloquée (plus rien n'avançait)"
         case .unreadableRecording: return "le fichier enregistré est illisible"
+        case .noDrawingMemory: return "pas assez de mémoire pour dessiner la vidéo"
         case .noFrames: return "aucune image n'a été enregistrée"
         }
     }
