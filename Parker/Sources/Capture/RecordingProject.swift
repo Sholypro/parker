@@ -193,7 +193,11 @@ enum RecordingComposer {
         guard let screenTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let screenRange = try await screenVideo.load(.timeRange)
+        // Where the file really has images: its time range also counts the empty edit at the start
+        let screenFilled = ((try? await screenVideo.load(.segments)) ?? []).filter { !$0.isEmpty }.map { $0.timeMapping.target }
+        let screenFull = try await screenVideo.load(.timeRange)
+        let screenRange = CMTimeRange(start: screenFilled.map(\.start).min() ?? screenFull.start,
+                                      end: screenFilled.map(\.end).max() ?? screenFull.end)
         insert(pieces, from: screenVideo, sourceRange: screenRange, offset: .zero, into: screenTrack, fillStart: true)
 
         for audio in try await screen.loadTracks(withMediaType: .audio) {
