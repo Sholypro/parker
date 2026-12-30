@@ -166,7 +166,7 @@ enum RecordingComposer {
         let drawn = draw || (project.edit?.needsDrawing ?? false)
         let screen = AVURLAsset(url: project.screenURL)
         guard let screenVideo = try await screen.loadTracks(withMediaType: .video).first else {
-            throw RecordingProblem.unreadableRecording
+            throw CocoaError(.fileReadCorruptFile)
         }
         let sourceDuration = try await screen.load(.duration)
 
@@ -631,27 +631,15 @@ final class SceneCompositor: NSObject, AVVideoCompositing {
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
-    // The screen is only recorded when it changes, so the sound often goes on after the last
-    // image. There is no source frame there: the last one stays on screen.
-    private var lastScreen: CVPixelBuffer?
-    private let lastLock = NSLock()
-
-    private func screenFrame(_ request: AVAsynchronousVideoCompositionRequest, _ instruction: SceneInstruction) -> CIImage {
-        lastLock.lock()
-        defer { lastLock.unlock() }
-        if let buffer = request.sourceFrame(byTrackID: instruction.screenTrackID) { lastScreen = buffer }
-        if let lastScreen { return CIImage(cvPixelBuffer: lastScreen, options: SceneRenderer.raw) }
-        return CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(origin: .zero, size: instruction.scene.source))
-    }
-
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         autoreleasepool {
             guard let instruction = request.videoCompositionInstruction as? SceneInstruction,
+                  let screenBuffer = request.sourceFrame(byTrackID: instruction.screenTrackID),
                   let output = request.renderContext.newPixelBuffer() else {
-                request.finish(with: RecordingProblem.noDrawingMemory)
+                request.finish(with: CocoaError(.fileReadCorruptFile))
                 return
             }
-            let screen = screenFrame(request, instruction)
+            let screen = CIImage(cvPixelBuffer: screenBuffer, options: SceneRenderer.raw)
             let camera = instruction.cameraTrackID == kCMPersistentTrackID_Invalid ? nil
                 : request.sourceFrame(byTrackID: instruction.cameraTrackID).map { CIImage(cvPixelBuffer: $0, options: SceneRenderer.raw) }
             let size = CGSize(width: CVPixelBufferGetWidth(output), height: CVPixelBufferGetHeight(output))
