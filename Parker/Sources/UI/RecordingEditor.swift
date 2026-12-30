@@ -314,7 +314,7 @@ final class RecordingEditorController: NSObject, NSWindowDelegate {
         } else {
             model.close()
             // The finished video is brought up to date in the background
-            if !model.isRendered && !model.isRendering && model.loaded { model.startRender() }
+            if !model.isRendered && !(model.isRendering && model.renderIsCurrent) { model.startRender() }
         }
         releaseIfClosed()
     }

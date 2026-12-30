@@ -4,6 +4,19 @@ Une section par version. La section de la version publiée devient le début des
 et le texte affiché dans la fenêtre de mise à jour de l'app.
 Écrire des phrases courtes, une par ligne, commençant par « - », sans gras, titres ni liens.
 
+## 2.40
+- Montage : nouvelle fenêtre, avec l'aperçu, les réglages à droite et une timeline à plusieurs pistes (vidéo, zoom, scène, formes, textes) (Mac).
+- Montage : fonds derrière la vidéo (fonds Parker, dégradé, couleur, animé, image, bureau), avec marge, coins arrondis, ombre, bordure, encoche et cadre de fenêtre ou de navigateur (Mac).
+- Montage : zooms qui suivent la souris tout seuls ou restent à l'endroit choisi, avec flou de mouvement. Un bouton les crée à partir des clics (Mac).
+- Montage : scènes pour passer en caméra seule, écran partagé, flottant ou caméra masquée, avec transitions (Mac).
+- Montage : recadrage et formats 16:9, 9:16, 1:1, 4:3 et 4:5 (Mac).
+- Montage : formes sur la vidéo (rectangle, ellipse, flèche, texte) et flou pour cacher une information (Mac).
+- Montage : vitesse de chaque clip, repères, volume, et boutons annuler et rétablir (Mac).
+- Montage : transcription et sous-titres faits sur ton Mac, sans rien envoyer. Retirer une phrase retire aussi le passage de la vidéo (Mac).
+- Montage : clics et halo de la souris, et raccourcis clavier à l'écran. L'enregistrement des raccourcis est une option, éteinte par défaut, qui ne lit jamais le texte tapé (Mac).
+- Montage : préréglages pour réutiliser le même habillage d'une vidéo à l'autre (Mac).
+- Les zooms automatiques et les effets de souris marchent sur les vidéos enregistrées à partir de cette version (Mac).
+
 ## 2.39
 - Vidéo : la fin d'un enregistrement ne peut plus rester bloquée. Chaque étape a une limite de temps, et la préparation s'arrête avec une raison claire au lieu d'attendre indéfiniment (Mac).
 - Vidéo : la carte apparaît dès « Stop » et dit où on en est : finalisation de l'enregistrement, puis préparation avec le pourcentage et une barre, puis « Prête » avec la durée, la définition et le poids du fichier (Mac).

@@ -5,7 +5,7 @@ import SwiftUI
 /// Tracks under the video: clips, zooms, scenes, shapes and captions, on one time ruler.
 /// Click an empty track to add a segment, drag a segment to move it, its edges to resize it.
 final class MontageTimelineView: NSView {
-    private enum Row: Equatable { case clips, zooms, scenes, shapes, captions }
+    private enum Row: Equatable { case clips, zooms, scenes, shapes(Int), captions }
     private enum Drag {
         case playhead, trimStart, trimEnd, cut(Int)
         case move(MontageSelection, grab: Double, start: Double, end: Double)
@@ -45,11 +45,22 @@ final class MontageTimelineView: NSView {
     private static func rows(_ model: MontageModel) -> [Row] {
         var rows: [Row] = [.clips, .zooms]
         if model.hasCamera { rows.append(.scenes) }
-        if !model.edit.shapes.isEmpty { rows.append(.shapes) }
+        rows += (0..<(shapeLanes(model).values.max().map { $0 + 1 } ?? 0)).map { .shapes($0) }
         if !model.edit.captions.isEmpty { rows.append(.captions) }
         return rows
     }
     private var rows: [Row] { Self.rows(model) }
+
+    /// Shapes shown at the same time get their own line (4 at most), so none hides another.
+    private static func shapeLanes(_ model: MontageModel) -> [String: Int] {
+        var ends: [Double] = [], lanes: [String: Int] = [:]
+        for s in model.edit.shapes.sorted(by: { $0.start < $1.start }) {
+            if let i = ends.firstIndex(where: { $0 <= s.start + 0.001 }) { ends[i] = s.end; lanes[s.id] = i }
+            else if ends.count < 4 { lanes[s.id] = ends.count; ends.append(s.end) }
+            else { lanes[s.id] = 3; ends[3] = max(ends[3], s.end) }
+        }
+        return lanes
+    }
 
     private var viewWidth: CGFloat { max(1, bounds.width - Self.header - 14) }
     private var fullWidth: CGFloat { viewWidth * CGFloat(model.timelineZoom) }
@@ -76,9 +87,11 @@ final class MontageTimelineView: NSView {
         let e = model.edit
         switch row {
         case .clips: return []
-        case .zooms: return e.zooms.map { Item(target: .zoom($0.id), start: $0.start, end: $0.end, title: $0.auto ? "Zoom automatique" : "Zoom", detail: String(format: "%.1fx", $0.amount)) }
+        case .zooms: return e.zooms.map { Item(target: .zoom($0.id), start: $0.start, end: $0.end, title: $0.auto ? "Zoom auto" : "Zoom", detail: MontageFormat.decimal($0.amount) + "x") }
         case .scenes: return e.scenes.map { Item(target: .scene($0.id), start: $0.start, end: $0.end, title: "Scène", detail: $0.kind.title) }
-        case .shapes: return e.shapes.map { Item(target: .shape($0.id), start: $0.start, end: $0.end, title: $0.kind.title, detail: "") }
+        case .shapes(let lane):
+            let lanes = Self.shapeLanes(model)
+            return e.shapes.filter { lanes[$0.id] == lane }.map { Item(target: .shape($0.id), start: $0.start, end: $0.end, title: $0.kind.title, detail: "") }
         case .captions: return e.captions.map { Item(target: .caption($0.id), start: $0.start, end: $0.end, title: $0.text, detail: "") }
         }
     }
@@ -126,14 +139,14 @@ final class MontageTimelineView: NSView {
             MontageStyle.line.withAlphaComponent(0.7).setFill()
             NSRect(x: px, y: 20, width: 1, height: 7).fill()
             for k in 1..<4 { NSRect(x: px + CGFloat(step) * perSecond * CGFloat(k) / 4, y: 23, width: 1, height: 4).fill() }
-            text(Self.stamp(t, tenths: step < 1), in: NSRect(x: px + 5, y: 5, width: 70, height: 14), size: 10.5, weight: .medium, color: MontageStyle.muted, mono: true)
+            if px + 34 < bounds.width { text(Self.stamp(t, tenths: step < 1), in: NSRect(x: px + 5, y: 5, width: 70, height: 14), size: 10.5, weight: .medium, color: MontageStyle.muted, mono: true) }
             t += step
         }
 
         for (i, row) in rows.enumerated() {
             let r = rowRect(i)
             let lane = NSRect(x: x(0), y: r.minY, width: fullWidth, height: r.height)
-            MontageStyle.field.withAlphaComponent(0.55).setFill()
+            NSColor.white.withAlphaComponent(0.05).setFill()
             NSBezierPath(roundedRect: lane, xRadius: 9, yRadius: 9).fill()
             if row == .clips { drawClips(lane) } else {
                 let list = items(row), color = look(row).color
@@ -183,7 +196,7 @@ final class MontageTimelineView: NSView {
         if !pictures.isEmpty, let ctx = NSGraphicsContext.current?.cgContext {
             let w = max(56, fullWidth / CGFloat(pictures.count) / max(1, CGFloat(model.timelineZoom)))
             var px = lane.minX
-            ctx.setAlpha(0.42)
+            ctx.setAlpha(0.3)
             while px < lane.maxX {
                 if px + w > Self.header, px < bounds.width {
                     let image = pictures[min(pictures.count - 1, Int(time(px + w / 2) / model.duration * Double(pictures.count)))]
@@ -228,7 +241,7 @@ final class MontageTimelineView: NSView {
             path.lineWidth = selected ? 2 : 1
             (s.removed ? NSColor.systemRed.withAlphaComponent(selected ? 1 : 0.5) : accent.withAlphaComponent(selected ? 1 : 0.7)).setStroke()
             path.stroke()
-            var detail = String(format: "%.1f s", (s.end - s.start) / (s.speed ?? 1))
+            var detail = MontageFormat.decimal((s.end - s.start) / (s.speed ?? 1)) + " s"
             if let speed = s.speed { detail += "  ·  " + MontageFormat.speed(speed) }
             label(s.removed ? "Retiré" : "Clip" + (segments.count > 1 ? " \(i + 1)" : ""), detail, in: r)
         }
@@ -433,6 +446,7 @@ struct MontageTimeline: NSViewRepresentable {
 }
 
 enum MontageFormat {
+    static func decimal(_ v: Double) -> String { String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") }
     static func time(_ seconds: Double) -> String {
         let s = Int(max(0, seconds.isFinite ? seconds : 0).rounded(.down))
         return String(format: "%d:%02d", s / 60, s % 60)

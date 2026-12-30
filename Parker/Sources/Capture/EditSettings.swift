@@ -376,6 +376,9 @@ struct RenderScene {
         let d = (CGFloat(layout.size) * short).rounded()
         s.camera = CGRect(x: CGFloat(layout.centerX) * canvas.width - d / 2,
                           y: CGFloat(layout.centerY) * canvas.height - d / 2, width: d, height: d)
+        // Another format (9:16…) never pushes the bubble out of the video
+        s.camera.origin.x = min(max(s.camera.minX, 0), max(0, canvas.width - d))
+        s.camera.origin.y = min(max(s.camera.minY, 0), max(0, canvas.height - d))
         s.cameraCorner = d * CGFloat(style.cameraShape.corner)
         s.cameraOpacity = hasCamera && layout.visible ? 1 : 0
 
@@ -390,8 +393,10 @@ struct RenderScene {
             let bar = s.bar / max(s.card.height, 1)
             p.y = bar + p.y * (1 - bar)
             let w = s.card.width * amount, h = s.card.height * amount
-            let target = CGRect(x: min(max(s.card.midX - p.x * w, s.card.maxX - w), s.card.minX),
-                                y: min(max(s.card.midY - p.y * h, s.card.maxY - h), s.card.minY), width: w, height: h)
+            // Big enough to fill the video: no strip of background left on a side
+            let boxX = w >= canvas.width ? full : s.card, boxY = h >= canvas.height ? full : s.card
+            let target = CGRect(x: min(max(s.card.midX - p.x * w, boxX.maxX - w), boxX.minX),
+                                y: min(max(s.card.midY - p.y * h, boxY.maxY - h), boxY.minY), width: w, height: h)
             s.zoomed = Self.lerp(s.card, target, CGFloat(progress))
             let before = zoomProgress(z, t - 1.0 / 30)
             s.zoomSpeed = CGFloat(abs(progress - before)) * (amount - 1)

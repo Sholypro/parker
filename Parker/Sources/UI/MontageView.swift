@@ -49,9 +49,13 @@ struct MontageView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            TextField("Nom de la vidéo", text: $name)
-                .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(SettingsColor.ink)
-                .focused($naming).frame(minWidth: 120, maxWidth: 300).fixedSize(horizontal: false, vertical: true)
+            // The hidden text gives the field the width of the name
+            Text(name.isEmpty ? "Nom de la vidéo" : name).font(.system(size: 13, weight: .semibold)).lineLimit(1).opacity(0)
+                .padding(.trailing, 8).frame(minWidth: 60, maxWidth: 320, alignment: .leading).fixedSize(horizontal: name.count < 45, vertical: true)
+                .overlay {
+                    TextField("Nom de la vidéo", text: $name)
+                        .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(SettingsColor.ink).focused($naming)
+                }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(naming ? SettingsColor.control : .clear))
                 .onSubmit { naming = false }

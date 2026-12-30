@@ -11,7 +11,7 @@ struct MontageSlider: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(SettingsColor.ink)
-                .frame(width: 104, alignment: .leading).lineLimit(1)
+                .frame(width: 118, alignment: .leading).lineLimit(1)
             GeometryReader { g in
                 let f = CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound))
                 let w = g.size.width - 14
@@ -46,7 +46,7 @@ struct MontageToggle: View {
     var help: String?
     @Binding var isOn: Bool
     var body: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: help == nil ? .center : .top) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(SettingsColor.ink)
                 if let help { MontageNote(help) }
@@ -97,7 +97,7 @@ struct MontageChoices<T: Hashable>: View {
                     .foregroundStyle(value == selected ? SettingsColor.ink : SettingsColor.muted)
                     .frame(maxWidth: .infinity, minHeight: 32)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(value == selected ? SettingsColor.navSelectedFill : SettingsColor.control))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(value == selected ? SettingsColor.accent : .clear, lineWidth: 1.5))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(value == selected ? SettingsColor.accent : SettingsColor.groupStroke, lineWidth: value == selected ? 1.5 : 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -118,6 +118,7 @@ struct MontageActionStyle: ButtonStyle {
             .padding(.horizontal, 11).frame(minHeight: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(kind == .primary ? SettingsColor.accent : (kind == .normal ? SettingsColor.control : .clear)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(kind == .normal ? SettingsColor.groupStroke : .clear, lineWidth: 1))
             .contentShape(Rectangle())
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
     }
@@ -343,12 +344,8 @@ struct MontageStylePanel: View {
                 MontageSlider(title: "Taille", value: Binding(get: { model.project.layout.size }, set: { v in model.change("size") { $0.layout.size = v } }),
                               range: CameraLayout.minSize...CameraLayout.maxSize)
                 MontageHeading("Position")
-                MontageChoices(options: [("0.12 0.18", "", "arrow.up.left"), ("0.88 0.18", "", "arrow.up.right"),
-                                         ("0.12 0.82", "", "arrow.down.left"), ("0.88 0.82", "", "arrow.down.right")],
-                               selected: "", columns: 4) { v in
-                    let p = v.split(separator: " ").compactMap { Double($0) }
-                    model.change { $0.layout.centerX = p[0]; $0.layout.centerY = p[1] }
-                }
+                MontageChoices(options: [(0, "", "arrow.up.left"), (1, "", "arrow.up.right"), (2, "", "arrow.down.left"), (3, "", "arrow.down.right")],
+                               selected: -1, columns: 4) { model.placeCamera(corner: $0) }
                 MontageNote("Tu peux aussi déplacer et redimensionner la bulle directement sur la vidéo.")
                 MontageLine()
                 MontageToggle(title: "Contour blanc", isOn: model.bind(\.cameraRing))
@@ -454,9 +451,7 @@ struct MontageSegmentPanel: View {
     }
 
     @ViewBuilder private func zoom(_ z: ZoomSegment) -> some View {
-        MontageSlider(title: "Zoom", value: Binding(get: { z.amount }, set: { v in model.updateZoom(z.id) { $0.amount = v } }), range: 1.1...4) {
-            String(format: "%.1fx", $0)
-        }
+        MontageSlider(title: "Zoom", value: Binding(get: { z.amount }, set: { v in model.updateZoom(z.id) { $0.amount = v } }), range: 1.1...4) { MontageFormat.decimal($0) + "x" }
         MontageHeading("Mode de zoom")
         MontageChoices(options: [(true, "Auto", "cursorarrow.motionlines"), (false, "Manuel", "scope")], selected: z.auto) { v in model.updateZoom(z.id, "mode") { $0.auto = v } }
         if z.auto {
@@ -494,8 +489,8 @@ struct MontageSegmentPanel: View {
         MontageNote(s.kind.help)
         MontageLine()
         MontageHeading("Transition")
-        MontageSlider(title: "Entrée", value: Binding(get: { s.fadeIn }, set: { v in model.updateScene(s.id, "in") { $0.fadeIn = v } }), range: 0...1.5) { String(format: "%.1f s", $0) }
-        MontageSlider(title: "Sortie", value: Binding(get: { s.fadeOut }, set: { v in model.updateScene(s.id, "out") { $0.fadeOut = v } }), range: 0...1.5) { String(format: "%.1f s", $0) }
+        MontageSlider(title: "Entrée", value: Binding(get: { s.fadeIn }, set: { v in model.updateScene(s.id, "in") { $0.fadeIn = v } }), range: 0...1.5) { MontageFormat.decimal($0) + " s" }
+        MontageSlider(title: "Sortie", value: Binding(get: { s.fadeOut }, set: { v in model.updateScene(s.id, "out") { $0.fadeOut = v } }), range: 0...1.5) { MontageFormat.decimal($0) + " s" }
     }
 
     @ViewBuilder private func shape(_ s: ShapeSegment) -> some View {

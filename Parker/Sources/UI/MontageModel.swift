@@ -98,6 +98,9 @@ final class MontageModel: ObservableObject {
                 self.loaded = true
                 self.refreshNow()
                 self.observeTime()
+                // A first version is written behind the editor, so the video is in the history
+                // even if Parker quits before the export
+                if !self.isRendered, !FileManager.default.fileExists(atPath: self.project.outputPath) { self.startRender() }
             }
             let frames = await Self.thumbnails(of: project.screenURL, count: 24)
             await MainActor.run { self.thumbnails = frames }
@@ -461,6 +464,17 @@ final class MontageModel: ObservableObject {
         selection = .scene(scene.id)
     }
 
+    /// Bubble in a corner, with the same margin on both sides. 0 to 3: top left, top right, bottom left, bottom right.
+    func placeCamera(corner: Int) {
+        let canvas = scene.canvasSize, short = min(canvas.width, canvas.height)
+        let from = CGFloat(project.layout.size) * short / 2 + short * 0.05
+        let x = Double(from / canvas.width), y = Double(from / canvas.height)
+        change {
+            $0.layout.centerX = corner % 2 == 0 ? x : 1 - x
+            $0.layout.centerY = corner < 2 ? y : 1 - y
+        }
+    }
+
     func addShape(_ kind: ShapeKind) {
         let a = min(playhead.time, max(0, duration - 0.5))
         var shape = ShapeSegment(start: a, end: min(duration, a + 3), kind: kind)
@@ -677,7 +691,7 @@ final class MontageModel: ObservableObject {
     }
 
     private var renderedState: State?
-    private var renderIsCurrent: Bool { renderedState == state }
+    var renderIsCurrent: Bool { renderedState == state }
 
     func cancelExport() {
         waiting = []
@@ -694,15 +708,16 @@ final class MontageModel: ObservableObject {
 
     func startRender() {
         renderer?.cancel()
-        player.pause()
+        if !waiting.isEmpty { player.pause() }
         let renderer = RecordingRenderer()
         self.renderer = renderer
         renderedState = state
-        exportProgress = 0
+        exportProgress = waiting.isEmpty ? nil : 0
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             guard let self, let r = self.renderer else { return }
-            self.exportProgress = Double(r.progress)
+            // Shown only when someone asked for the video
+            self.exportProgress = self.waiting.isEmpty ? nil : Double(r.progress)
         }
         let snapshot = project
         snapshot.save()
